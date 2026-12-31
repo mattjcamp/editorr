@@ -8,7 +8,9 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "postinstall": "node scripts/fix-node-pty.mjs",
+    "postinstall": "node scripts/setup.mjs",
+    "prestart": "node scripts/setup.mjs",
+    "predev": "node scripts/setup.mjs",
     "start": "electron-vite build && electron-vite preview --skipBuild",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
