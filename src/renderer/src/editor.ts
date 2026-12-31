@@ -11,6 +11,7 @@ import {
 import { formatR, formatRange, RSyntaxError } from '../../r/format'
 import { statementAt } from '../../r/statements'
 import { formatSql, formatSqlRange, SqlSyntaxError } from '../../sql/format'
+import { markdownSupport, type MarkdownHost } from './markdown'
 import { rSupport } from './rLanguage'
 import { sqlSupport } from './sqlLanguage'
 
@@ -76,16 +77,19 @@ async function complete(cx: CompletionContext): Promise<CompletionResult | null>
 
 export const isR = (name: string): boolean => /\.r$/i.test(name) || name === '.Rprofile'
 
-/** The languages that get colours and formatting. Anything else is plain text. */
-export type Language = 'r' | 'sql' | null
+/** The languages this knows. Anything else is plain text. */
+export type Language = 'r' | 'sql' | 'markdown' | null
 
-export const languageOf = (name: string): Language => (isR(name) ? 'r' : /\.sql$/i.test(name) ? 'sql' : null)
+export const languageOf = (name: string): Language => 
+  isR(name) ? 'r' : /\.sql$/i.test(name) ? 'sql' : /\.(?:md|markdown|rmd|qmd)$/i.test(name) ? 'markdown' : null
 
-export function editorExtensions(language: Language, onChange: () => void): Extension {
+export const canFormat = (language: Language): language is 'r' | 'sql' => language === 'r' || language === 'sql'
+
+export function editorExtensions(language: Language, host: MarkdownHost, onChange: () => void): Extension {
   const rCode = language === 'r'
   return [
-    lineNumbers(),
-    highlightActiveLineGutter(),
+    // Markdown looks like a page, and pages have no line numbers.
+    language === 'markdown' ? [] : [lineNumbers(), highlightActiveLineGutter()],
     highlightSpecialChars(),
     history(),
     drawSelection(),
@@ -94,7 +98,10 @@ export function editorExtensions(language: Language, onChange: () => void): Exte
     highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
-    rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })] : language === 'sql' ? sqlSupport() : EditorView.lineWrapping,
+    rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })]
+      : language === 'sql' ? sqlSupport()
+      : language === 'markdown' ? markdownSupport(host)
+      : EditorView.lineWrapping,
     keymap.of([
       { key: 'Tab', run: (v) => acceptCompletion(v) || insertTab(v), shift: indentLess },
       { key: 'Enter', run: insertNewlineAndIndent },
@@ -140,7 +147,7 @@ export function takeCodeToRun(view: EditorView, rCode: boolean): string | null {
 
 /** Format the selected statements, or the whole file. Returns a message if it can't. */
 export function format(view: EditorView, language: Language): string | null {
-  if (!language) return 'Only R and SQL files can be formatted for now'
+  if (!canFormat(language)) return 'Only R and SQL files can be formatted'
   const [whole, part] = language === 'r' ? [formatR, formatRange] : [formatSql, formatSqlRange]
   const { state } = view
   const src = state.doc.toString()

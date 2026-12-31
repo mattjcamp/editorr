@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Command, DataSet, FileContents, Project, RObject, RStatus } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
-import { format, insert, isR, languageOf, takeCodeToRun } from './editor'
+import { canFormat, format, insert, isR, languageOf, takeCodeToRun } from './editor'
 import { FilePane } from './FilePane'
 import { CloseIcon, TableIcon } from './icons'
 import { Sidebar } from './Sidebar'
@@ -100,7 +100,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
 
   // --- Files -----------------------------------------------------------------
   const openFile = useCallback(async (path: string): Promise<void> => {
-    if (ref.current.tabs.some((t) => t.id === path)) return setActiveId(path)
+    const already = ref.current.tabs.find((t) => t.id === path || (t.kind === 'file' && t.path === path))
+    if (already) return setActiveId(already.id)
     let file: FileContents
     try {
       file = await window.api.read(path)
@@ -353,11 +354,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         tick={tick}
         current={active?.kind === 'file' ? active.path : null}
         objects={objects}
-        onOpen={(path) => {
-          const already = tabs.find((t) => t.kind === 'file' && t.path === path)
-          if (already) setActiveId(already.id)
-          else void openFile(path)
-        }}
+        onOpen={(path) => void openFile(path)}
       />
       <main className="main">
         <div className="tabs" role="tablist">
@@ -377,7 +374,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
             </div>
           ))}
           <span className="spacer" />
-          {active?.kind === 'file' && languageOf(active.name) && (
+          {active?.kind === 'file' && canFormat(languageOf(active.name)) && (
             <div className="actions">
               <button className="text" title="Format (⇧⌘A)" onClick={() => command('format')}>Format</button>
               {isR(active.name) && (
@@ -392,6 +389,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
               <FilePane
                 key={t.id}
                 text={t.text}
+                path={t.path}
                 language={languageOf(t.name)}
                 active={t.id === activeId}
                 onReady={(view) => {
@@ -401,6 +399,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
                   if (view) file.saved ??= view.state.doc
                 }}
                 onChange={() => changed(t.id)}
+                onOpenFile={(path) => void openFile(path)}
               />
             ) : (
               <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} />

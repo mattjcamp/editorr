@@ -5,25 +5,28 @@ import { editorExtensions, type Language } from './editor'
 
 interface Props {
   text: string
+  path: string | null
   language: Language
   active: boolean
   onReady(view: EditorView | null): void
   onChange(): void
+  onOpenFile(path: string): void
 }
 
-export function FilePane({ text, language, active, onReady, onChange }: Props): React.JSX.Element {
+export function FilePane({ text, path, language, active, onReady, onChange, onOpenFile }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
-  const latest = useRef({ onReady, onChange })
-  latest.current = { onReady, onChange }
+  const latest = useRef({ path, onReady, onChange, onOpenFile })
+  latest.current = { path, onReady, onChange, onOpenFile }
 
   // The editor owns its text once it is open, so `text` is only read the first
   // time. Saving under another kind of name rebuilds the editor around `doc`.
   const doc = useRef<Text>(null)
   useEffect(() => {
+    const files = { path: () => latest.current.path, openFile: (p: string) => latest.current.onOpenFile(p) }
     const v = new EditorView({
       parent: host.current!,
-      state: EditorState.create({ doc: doc.current ?? text, extensions: editorExtensions(language, () => latest.current.onChange()) })
+      state: EditorState.create({ doc: doc.current ?? text, extensions: editorExtensions(language, files, () => latest.current.onChange()) })
     })
     view.current = v
     latest.current.onReady(v)

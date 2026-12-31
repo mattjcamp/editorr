@@ -176,6 +176,7 @@ handle('recent', () => recent().map(project))
 handle('open-project', (ws, path?: string) => openProject(ws.window, path))
 handle('list', (ws, dir: string) => files.list(inside(ws, dir)))
 handle('read', (ws, path: string) => files.read(inside(ws, path)))
+handle('image', (ws, path: string) => files.image(inside(ws, path)))
 handle('mtime', (ws, path: string) => files.mtime(inside(ws, path)))
 handle('save', async (ws, path: string | null, text: string, mtime: number): Promise<SaveResult> => {
   let target = path
