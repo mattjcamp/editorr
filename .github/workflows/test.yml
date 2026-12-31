@@ -34,10 +34,26 @@ jobs:
       - run: npm run test:app
         env:
           SHOTS: ${{ runner.temp }}
-      - name: Build editorr.app and test that too
+      - name: Install editorr.app and test that, as if started from the Dock
         run: |
-          npm run dist
-          EDITORR_APP="$(ls -d "$PWD"/dist/mac*/editorr.app)/Contents/MacOS/editorr" node test/app/smoke.mjs
+          npm run install-app
+          codesign --verify --deep --strict /Applications/editorr.app
+          AS_FROM_DOCK=1 EDITORR_APP=/Applications/editorr.app/Contents/MacOS/editorr node test/app/smoke.mjs
+      - name: Open a folder with it, as Finder does
+        run: |
+          mkdir -p "$RUNNER_TEMP/from-finder"
+          open -a /Applications/editorr.app "$RUNNER_TEMP/from-finder"
+          for i in $(seq 30); do
+            if grep -q from-finder "$HOME/Library/Application Support/editorr/recent.json" && pgrep -f 'R.*--no-restore-data' > /dev/null; then
+              echo "It opened the folder and started R"
+              screencapture -x "$RUNNER_TEMP/finder.png" || true
+              echo "Installing while it is open should be refused:"
+              if npm run install-app; then exit 1; fi
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron'
 import type { PageRequest, Project, SaveResult } from '../shared/types'
@@ -39,6 +39,8 @@ function recent(): string[] {
 function remember(root: string): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(recentFile(), JSON.stringify([root, ...recent().filter((p) => p !== root)].slice(0, 8)))
+  // Also lists it when you right-click the Dock icon.
+  app.addRecentDocument(root)
 }
 
 // --- Windows -------------------------------------------------------------------
@@ -138,7 +140,10 @@ async function openProject(from?: BrowserWindow, path?: string): Promise<void> {
   }
   if (!root) return
   const open = [...workspaces.values()].find((w) => w.root === root)
-  if (open) return open.window.focus()
+  if (open) {
+    if (open.window.isMinimized()) open.window.restore()
+    return open.window.focus()
+  }
   const ws = from && workspaces.get(from.webContents.id)
   if (ws && !ws.root && !ws.unsaved.length) {
     attach(ws, root)
@@ -234,8 +239,21 @@ app.on('activate', () => {
   if (!workspaces.size) createWindow(recent()[0] ?? null)
 })
 
+// A folder dropped on the Dock icon, or picked from its recent projects. When that
+// is what starts the app, it arrives before there can be a window.
+let dropped: string | undefined
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return
+  if (!app.isReady()) dropped = path
+  else {
+    const empty = [...workspaces.values()].find((w) => !w.root)
+    void openProject(empty?.window, path)
+  }
+})
+
 void app.whenReady().then(() => {
   Menu.setApplicationMenu(buildMenu((from) => void openProject(from)))
-  const asked = process.env.EDITORR_PROJECT
+  const asked = process.env.EDITORR_PROJECT ?? dropped
   createWindow(asked ? resolve(asked) : (recent()[0] ?? null))
 })

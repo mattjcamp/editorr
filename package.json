@@ -17,7 +17,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:app": "electron-vite build && node test/app/smoke.mjs",
-    "dist": "electron-vite build && electron-builder --mac --publish never"
+    "install-app": "node scripts/install-app.mjs",
+    "dist": "electron-vite build && electron-builder --mac --publish never",
+    "predist": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -69,7 +71,20 @@
         "dir"
       ],
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Folder",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.folder"
+            ]
+          }
+        ]
+      }
     }
   }
 }

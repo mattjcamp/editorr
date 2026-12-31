@@ -35,10 +35,12 @@ You need [R](https://cran.r-project.org) and [Node.js](https://nodejs.org) 22.12
 
 ```sh
 npm install
-npm start
+npm run install-app
 ```
 
-`npm run dist` builds `editorr.app` in the `dist` folder, which you can drag into Applications.
+This puts `editorr.app` in Applications, so you can open it from there, Launchpad, Spotlight or the Dock. To update it, quit editorr, then run `git pull`, `npm install` and `npm run install-app`.
+
+Drop a folder on the Dock icon to open it as a project. Right-click the icon for recent projects.
 
 | Keys | What it does |
 | --- | --- |
@@ -70,4 +72,4 @@ Formatting only moves white space and comments. It checks that nothing else chan
 | `src/renderer` | What you see |
 | `resources/bridge.R` | Loaded into R so the app can read the environment and datasets |
 
-`npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R.
+`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R.

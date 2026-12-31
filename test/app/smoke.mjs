@@ -14,6 +14,12 @@ cpSync(new URL('project', import.meta.url).pathname, project, { recursive: true 
 const file = join(project, 'analysis.R')
 const shots = process.env.SHOTS
 
+// An app started from the Dock gets these few settings, not the ones in Terminal.
+const { HOME, USER, SHELL, TMPDIR } = process.env
+const env = process.env.AS_FROM_DOCK
+  ? { HOME, USER, SHELL, TMPDIR, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
+  : process.env
+
 const app = await _electron.launch({
   executablePath: process.env.EDITORR_APP ?? electronPath,
   args: [
@@ -21,7 +27,7 @@ const app = await _electron.launch({
     `--user-data-dir=${join(dir, 'settings')}`,
     ...(process.platform === 'linux' ? ['--no-sandbox'] : [])
   ],
-  env: { ...process.env, EDITORR_PROJECT: project }
+  env: { ...env, EDITORR_PROJECT: project }
 })
 const errors = []
 let step = 'start'
@@ -52,6 +58,11 @@ try {
   const object = (name) => page.locator('.environment .object', { hasText: name })
 
   await until('R starts', () => page.locator('.status.ready').isVisible())
+  if (process.env.AS_FROM_DOCK) {
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type('cat(l10n_info()$`UTF-8`, "utf8")\n')
+    await until('R can handle accents and symbols', async () => /TRUE utf8/.test(await terminal()))
+  }
   await page.locator('.files .row', { hasText: 'analysis.R' }).click()
   await page.locator('.cm-content').waitFor()
 
