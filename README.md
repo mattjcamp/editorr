@@ -19,10 +19,10 @@ The most common workflow for me is using R like a powerful command-line workbook
 -- Supports connections to private github repositories
 -- Supports terminal and submits code in files to the R Console
 -- Supports R dashboarding like Shiny and Notebooks (potentially including publishing dashboards)
-- Web Stack
--- Code editing, highlighting, completion for HTML, CSS, TypeScript, Next.js
+- SQL
+-- Supports code formatting
 - Markdown
 -- Formatted markdown viewing in the editor itself (you see the markdown when the cursor is on the line but the rest of the document appears formatted)
 
 ## Open Questions
-- I am leaning towards building this in TypeScript and Next.js like we do in other projects. But I would not want it to run inside a browser but feel like a full app. Can these types of apps run on a system and use terminal commands etc?
+- I am leaning towards building this in TypeScript, React and Vite similar to what we do in other projects. But I would not want it to run inside a browser but feel like a full app. Can these types of apps run on a system and use terminal commands etc?
