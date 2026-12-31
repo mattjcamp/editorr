@@ -26,3 +26,50 @@ The most common workflow for me is using R like a powerful command-line workbook
 
 ## Open Questions
 - I am leaning towards building this in TypeScript, React and Vite similar to what we do in other projects. But I would not want it to run inside a browser but feel like a full app. Can these types of apps run on a system and use terminal commands etc?
+
+## First version
+
+A small app to find out whether this is worth continuing. It opens a project folder, edits R files, runs them in a real R console, formats code, and shows datasets as a table. Plots, SQL and Markdown come later. (Until then `plot()` opens its own window, as it does from a terminal.)
+
+You need [R](https://cran.r-project.org) and [Node.js](https://nodejs.org) 22.12 or newer.
+
+```sh
+npm install
+npm run install-app
+```
+
+This puts `editorr.app` in Applications, so you can open it from there, Launchpad, Spotlight or the Dock. To update it, quit editorr, then run `git pull`, `npm install` and `npm run install-app`.
+
+Drop a folder on the Dock icon to open it as a project. Right-click the icon for recent projects.
+
+| Keys | What it does |
+| --- | --- |
+| ⌘↩ | Run the selection, or the whole statement under the cursor |
+| ⇧⌘↩ | Run the whole file |
+| ⇧⌘A | Format the selection or the file |
+| ⇧⌘M | Insert `%>%` |
+| ⌥- | Insert `<-` |
+| ⌘. | Stop R |
+| ⇧⌘0 | Restart R |
+| ⌃1, ⌃2 | Go to the editor or the console |
+
+`View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
+
+### How code is formatted
+
+- Each function in a pipeline goes on its own line. A single step can stay where you put it.
+- When arguments are split over lines, the comma leads the line. They are split when they don't fit in 80 characters, or when you split them yourself.
+- Verbs that make columns, such as `mutate()` and `summarise()`, give each column a line.
+
+Formatting only moves white space and comments. It checks that nothing else changed, and leaves the file alone if it did.
+
+### Working on it
+
+| Where | What |
+| --- | --- |
+| `src/r` | Reading and formatting R code. No dependencies, so it can be used elsewhere |
+| `src/main` | The app itself: windows, files, and the R process |
+| `src/renderer` | What you see |
+| `resources/bridge.R` | Loaded into R so the app can read the environment and datasets |
+
+`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R.

@@ -1,0 +1,65 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: r-lib/actions/setup-r@v2
+      - run: npm ci
+      - name: npm start opens the app
+        run: |
+          npm start > start.log 2>&1 &
+          for i in $(seq 60); do
+            if pgrep -f 'Electron Helper.*--type=renderer' > /dev/null; then echo "It opened"; pkill -f Electron.app; exit 0; fi
+            sleep 1
+          done
+          cat start.log
+          exit 1
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:app
+        env:
+          SHOTS: ${{ runner.temp }}
+      - name: Install editorr.app and test that, as if started from the Dock
+        env:
+          # Sign it as it would be on your own Mac. That takes no certificate or
+          # secret, so it is safe in pull requests, where it is off by default.
+          CSC_FOR_PULL_REQUEST: true
+        run: |
+          npm run install-app
+          codesign --verify --deep --strict /Applications/editorr.app
+          AS_FROM_DOCK=1 EDITORR_APP=/Applications/editorr.app/Contents/MacOS/editorr node test/app/smoke.mjs
+      - name: Open a folder with it, as Finder does
+        run: |
+          mkdir -p "$RUNNER_TEMP/from-finder"
+          open -a /Applications/editorr.app "$RUNNER_TEMP/from-finder"
+          for i in $(seq 30); do
+            if grep -q from-finder "$HOME/Library/Application Support/editorr/recent.json" && pgrep -f 'R.*--no-restore-data' > /dev/null; then
+              echo "It opened the folder and started R"
+              screencapture -x "$RUNNER_TEMP/finder.png" || true
+              echo "Installing while it is open should be refused:"
+              if npm run install-app; then exit 1; fi
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/*.png

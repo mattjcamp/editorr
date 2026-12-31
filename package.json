@@ -1,0 +1,90 @@
+{
+  "name": "editorr",
+  "productName": "editorr",
+  "version": "0.1.0",
+  "description": "A code editor built around reading and writing R",
+  "author": "Matt Campbell",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "node scripts/setup.mjs",
+    "prestart": "node scripts/setup.mjs",
+    "predev": "node scripts/setup.mjs",
+    "start": "electron-vite build && electron-vite preview --skipBuild",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:app": "electron-vite build && node test/app/smoke.mjs",
+    "install-app": "node scripts/install-app.mjs",
+    "dist": "electron-vite build && electron-builder --mac --publish never",
+    "predist": "node scripts/setup.mjs"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  },
+  "build": {
+    "appId": "com.mattjcamp.editorr",
+    "files": [
+      "out",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/bridge.R",
+        "to": "bridge.R"
+      }
+    ],
+    "asarUnpack": [
+      "**/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dir"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Folder",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.folder"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
