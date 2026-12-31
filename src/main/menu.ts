@@ -1,0 +1,64 @@
+import { Menu, type BaseWindow, BrowserWindow, type MenuItemConstructorOptions } from 'electron'
+import type { Command } from '../shared/types'
+
+export function buildMenu(openProject: (from?: BrowserWindow) => void): Menu {
+  const command = (label: string, name: Command, accelerator?: string): MenuItemConstructorOptions => ({
+    id: name,
+    label,
+    accelerator,
+    click: (_item, window?: BaseWindow) => {
+      if (window instanceof BrowserWindow) window.webContents.send('command', name)
+    }
+  })
+  const template: MenuItemConstructorOptions[] = [
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' } as const] : []),
+    {
+      label: 'File',
+      submenu: [
+        command('New R File', 'new-file', 'CmdOrCtrl+N'),
+        {
+          label: 'Open Project…',
+          accelerator: 'CmdOrCtrl+O',
+          click: (_item, window) => openProject(window instanceof BrowserWindow ? window : undefined)
+        },
+        { type: 'separator' },
+        command('Save', 'save', 'CmdOrCtrl+S'),
+        command('Close Tab', 'close-tab', 'CmdOrCtrl+W'),
+        { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' }
+      ]
+    },
+    { role: 'editMenu' },
+    {
+      label: 'Code',
+      submenu: [
+        command('Run Line or Selection', 'run', 'CmdOrCtrl+Enter'),
+        command('Run Whole File', 'run-file', 'CmdOrCtrl+Shift+Enter'),
+        { type: 'separator' },
+        command('Format', 'format', 'CmdOrCtrl+Shift+A'),
+        command('Insert Pipe', 'insert-pipe', 'CmdOrCtrl+Shift+M')
+      ]
+    },
+    {
+      label: 'R',
+      submenu: [
+        command('Stop', 'interrupt', 'CmdOrCtrl+.'),
+        command('Restart R', 'restart', 'CmdOrCtrl+Shift+0')
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        command('Go to Editor', 'focus-editor', 'Ctrl+1'),
+        command('Go to Console', 'focus-console', 'Ctrl+2'),
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { role: 'togglefullscreen' },
+        { role: 'toggleDevTools' }
+      ]
+    },
+    { role: 'windowMenu' }
+  ]
+  return Menu.buildFromTemplate(template)
+}

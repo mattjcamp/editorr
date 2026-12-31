@@ -1,0 +1,157 @@
+// Drives the real app with a real R: open a project, run code, format it, look
+// at a dataset. Needs R. Run it with `npm run test:app`.
+import assert from 'node:assert/strict'
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import electronPath from 'electron'
+import { _electron } from 'playwright-core'
+
+const root = new URL('../..', import.meta.url).pathname
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'editorr-test-')))
+const project = join(dir, 'project')
+cpSync(new URL('project', import.meta.url).pathname, project, { recursive: true })
+const file = join(project, 'analysis.R')
+const shots = process.env.SHOTS
+
+const app = await _electron.launch({
+  executablePath: process.env.EDITORR_APP ?? electronPath,
+  args: [
+    ...(process.env.EDITORR_APP ? [] : [root]),
+    `--user-data-dir=${join(dir, 'settings')}`,
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : [])
+  ],
+  env: { ...process.env, EDITORR_PROJECT: project }
+})
+const errors = []
+let step = 'start'
+try {
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(20000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  const command = (id) =>
+    app.evaluate(({ Menu, BrowserWindow }, name) => {
+      Menu.getApplicationMenu().getMenuItemById(name).click(undefined, BrowserWindow.getAllWindows()[0])
+    }, id)
+  const shot = async (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) })
+  const terminal = () => page.locator('.xterm-rows').innerText().then((t) => t.replace(/\u00a0/g, ' '))
+  const until = async (what, check) => {
+    step = what
+    const end = Date.now() + 20000
+    for (;;) {
+      if (await check()) return console.log(`ok  ${what}`)
+      if (Date.now() > end) throw new Error(`Timed out: ${what}\n${await terminal()}`)
+      await page.waitForTimeout(50)
+    }
+  }
+  const goToLine = async (n) => {
+    await page.locator('.cm-content').focus()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
+    for (let i = 1; i < n; i++) await page.keyboard.press('ArrowDown')
+  }
+  const object = (name) => page.locator('.environment .object', { hasText: name })
+
+  await until('R starts', () => page.locator('.status.ready').isVisible())
+  await page.locator('.files .row', { hasText: 'analysis.R' }).click()
+  await page.locator('.cm-content').waitFor()
+
+  await goToLine(1)
+  await command('run')
+  await until('running from a comment runs the next statement', () => object('sales').isVisible())
+  assert.match(await object('sales').innerText(), /1,200 × 3/)
+
+  await command('run')
+  await until('the cursor moved on, and the next statement ran', () => object('totals').isVisible())
+
+  await command('run')
+  await until('a function over several lines runs whole', () => object('add').isVisible())
+
+  await command('format')
+  await until('formatting puts each step on its own line', async () => {
+    const text = await page.locator('.cm-content').innerText()
+    return /totals <-\n  sales \|>\n  subset\(year == 2026\) \|>\n  with\(/.test(text) && /year = rep\(.*\)\n +, region/.test(text)
+  })
+  await until('the tab shows unsaved changes', () => page.locator('.close.dirty').isVisible())
+  await shot('editor')
+  await command('save')
+  await until('saving writes the file', async () => /\n {2}, region/.test(readFileSync(file, 'utf8')))
+  await until('the unsaved mark goes away', async () => !(await page.locator('.close.dirty').count()))
+
+  writeFileSync(file, readFileSync(file, 'utf8').replace('# Sales by region', '# Changed elsewhere'))
+  await until('edits made by another program show up', async () =>
+    (await page.locator('.cm-content').innerText()).startsWith('# Changed elsewhere'))
+
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('half typed')
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+  await page.keyboard.type('\nlong <- "tab\there"; for (i in 1:3) {\nSys.sleep(0.1)\nView(sales)\ncat(nchar(long), "chars")')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+  await command('run')
+  await until('a whole script runs in order, over text left in the console', async () => /8 chars/.test(await terminal()))
+  assert.doesNotMatch(await terminal(), /Error/)
+
+  const cell = (r, c) => page.locator('.grid-row').nth(r).locator('.cell').nth(c).innerText()
+  await until('View() opens the dataset', async () => (await page.locator('.tab[data-active]').innerText()).includes('sales'))
+  await until('cells load', async () => (await cell(0, 2)) === '10.00')
+  assert.equal(await cell(3, 1), 'NA')
+  await page.getByLabel('Sort by amount').click()
+  await page.getByLabel('Sort by amount').click()
+  await until('sorting covers the whole dataset', async () => (await cell(0, 2)) === '5000.00')
+  await page.getByRole('button', { name: 'Filter' }).click()
+  await page.getByLabel('Filter year').fill('< 2026')
+  await page.getByLabel('Filter region').fill('nor')
+  await until('filters combine', () => page.getByText('200 of 1,200 rows').isVisible())
+  await shot('data')
+  await page.locator('.grid').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await until('scrolling reaches the last row', async () => (await page.locator('.row-number').last().innerText()) === '1')
+
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('huge <- data.frame(id = 1:2000000); View(huge)\n')
+  await until('two million rows open', async () => (await page.locator('.tab[data-active]').innerText()).includes('huge'))
+  await page.locator('.pane:not([hidden]) .grid').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await until('and scroll to the end', async () =>
+    (await page.locator('.pane:not([hidden]) .cell').last().innerText()) === '2000000')
+
+  await page.locator('.tab', { hasText: 'analysis.R' }).locator('[role=tab]').click()
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press('Control+End')
+  if (process.platform === 'darwin') await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.type('\nsales$reg')
+  await until('completion knows the columns', () => page.locator('.cm-completionLabel', { hasText: 'region' }).first().isVisible())
+  await page.waitForTimeout(150) // the list ignores Enter at first, in case you were just typing
+  await page.keyboard.press('Enter')
+  await until('completion inserts one', async () => (await page.locator('.cm-content').innerText()).includes('sales$region'))
+
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('Sys.sleep(60)\n')
+  await until('the console shows that R is running', () => page.locator('.status.busy').isVisible())
+  await page.waitForTimeout(300)
+  await command('interrupt')
+  await until('Stop interrupts R', () => page.locator('.status.ready').isVisible())
+  await page.keyboard.type('q()\n')
+  await until('quitting R offers a restart', () => page.getByRole('button', { name: 'Start R' }).isVisible())
+  await page.getByRole('button', { name: 'Start R' }).click()
+  await until('R starts again', () => page.locator('.status.ready').isVisible())
+
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+  })
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /sales\$region/)
+  const closed = page.waitForEvent('close')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await closed
+  assert.match(readFileSync(file, 'utf8'), /sales\$region/)
+  console.log('ok  closing the window offers to save, and saves')
+  assert.deepEqual(errors, [])
+  console.log('All good')
+} catch (e) {
+  console.error(`FAILED at: ${step}\n${e.stack}`, errors)
+  if (shots) await (await app.firstWindow()).screenshot({ path: join(shots, 'failed.png') }).catch(() => {})
+  process.exitCode = 1
+} finally {
+  // Skip the "unsaved changes" question.
+  await Promise.race([app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
+  rmSync(dir, { recursive: true, force: true })
+  process.exit()
+}

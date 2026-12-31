@@ -1,0 +1,406 @@
+import type { Text } from '@codemirror/state'
+import type { EditorView } from '@codemirror/view'
+import type { Terminal } from '@xterm/xterm'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Command, DataSet, FileContents, Project, RObject, RStatus } from '../../shared/types'
+import { ConsolePane } from './ConsolePane'
+import { DataPane } from './DataPane'
+import { format, insert, isR, takeCodeToRun } from './editor'
+import { FilePane } from './FilePane'
+import { CloseIcon, TableIcon } from './icons'
+import { Sidebar } from './Sidebar'
+
+interface FileTab {
+  kind: 'file'
+  id: string
+  name: string
+  path: string | null
+  text: string
+  dirty: boolean
+}
+interface DataTab {
+  kind: 'data'
+  id: string
+  name: string
+  data: DataSet
+}
+type Tab = FileTab | DataTab
+
+/** What we know about a file that React doesn't need to draw. */
+interface OpenFile {
+  view: EditorView | null
+  saved: Text | null
+  mtime: number
+  crlf: boolean
+}
+
+const baseName = (path: string): string => path.split('/').pop()!
+let untitled = 0
+
+export function App(): React.JSX.Element | null {
+  const [project, setProject] = useState<Project | null>()
+  useEffect(() => {
+    void window.api.project().then(setProject)
+  }, [])
+  if (project === undefined) return null
+  return project ? <Workspace project={project} /> : <Welcome />
+}
+
+function Welcome(): React.JSX.Element {
+  const [recent, setRecent] = useState<Project[]>([])
+  useEffect(() => {
+    void window.api.recent().then(setRecent)
+  }, [])
+  return (
+    <main className="welcome">
+      <div className="titlebar" />
+      <h1>editorr</h1>
+      <p>A project is a folder with your R files in it.</p>
+      <button className="primary" onClick={() => void window.api.openProject()}>Open a project folder</button>
+      {recent.length > 0 && (
+        <ul>
+          {recent.map((p) => (
+            <li key={p.root}>
+              <button onClick={() => void window.api.openProject(p.root)}>
+                {p.name} <span className="muted">{p.root}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </main>
+  )
+}
+
+function Workspace({ project }: { project: Project }): React.JSX.Element {
+  const [tabs, setTabs] = useState<Tab[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [objects, setObjects] = useState<RObject[]>([])
+  const [version, setVersion] = useState('')
+  const [status, setStatus] = useState<RStatus>({ state: 'starting' })
+  const [tick, setTick] = useState(0)
+  const [message, setMessage] = useState<string | null>(null)
+  const [consoleHeight, setConsoleHeight] = useState(() => Number(localStorage.getItem('console-height')) || 280)
+  const files = useRef(new Map<string, OpenFile>())
+  const terminal = useRef<Terminal>(null)
+  const ref = useRef({ tabs, activeId })
+  ref.current = { tabs, activeId }
+
+  const active = tabs.find((t) => t.id === activeId)
+  const patch = useCallback((id: string, change: Partial<FileTab>) => {
+    setTabs((all) => all.map((t) => (t.id === id && t.kind === 'file' ? { ...t, ...change } : t)))
+  }, [])
+
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(null), 6000)
+    return () => clearTimeout(timer)
+  }, [message])
+
+  // --- Files -----------------------------------------------------------------
+  const openFile = useCallback(async (path: string): Promise<void> => {
+    if (ref.current.tabs.some((t) => t.id === path)) return setActiveId(path)
+    let file: FileContents
+    try {
+      file = await window.api.read(path)
+    } catch (e) {
+      return setMessage(`${baseName(path)}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`)
+    }
+    const crlf = file.text.includes('\r\n')
+    if (!files.current.has(path)) files.current.set(path, { view: null, saved: null, mtime: file.mtime, crlf })
+    setTabs((all) =>
+      all.some((t) => t.id === path)
+        ? all
+        : [...all, { kind: 'file', id: path, name: baseName(path), path, text: file.text, dirty: false }]
+    )
+    setActiveId(path)
+  }, [])
+
+  const newFile = useCallback(() => {
+    const id = `untitled:${++untitled}`
+    files.current.set(id, { view: null, saved: null, mtime: 0, crlf: false })
+    setTabs((all) => [...all, { kind: 'file', id, name: 'Untitled.R', path: null, text: '', dirty: false }])
+    setActiveId(id)
+  }, [])
+
+  const save = useCallback(
+    async (id: string): Promise<boolean> => {
+      const tab = ref.current.tabs.find((t) => t.id === id)
+      const file = files.current.get(id)
+      if (tab?.kind !== 'file' || !file?.view) return false
+      const doc = file.view.state.doc
+      const text = file.crlf ? doc.toString().replace(/\n/g, '\r\n') : doc.toString()
+      try {
+        const result = await window.api.save(tab.path, text, file.mtime)
+        if (!result.saved) return false
+        file.saved = doc
+        file.mtime = result.file.mtime
+        const path = result.file.path
+        // The editor keeps running under its old id, even when the file gets a name.
+        patch(id, { path, name: baseName(path), dirty: !file.view.state.doc.eq(doc) })
+        return true
+      } catch (e) {
+        setMessage(`Couldn't save ${tab.name}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`)
+        return false
+      }
+    },
+    [patch]
+  )
+
+  const closeTab = useCallback(
+    async (id: string): Promise<void> => {
+      const tab = ref.current.tabs.find((t) => t.id === id)
+      if (!tab) return
+      if (tab.kind === 'file' && tab.dirty) {
+        const choice = await window.api.confirmDiscard(tab.name)
+        if (choice === 'cancel' || (choice === 'save' && !(await save(id)))) return
+      }
+      if (tab.kind === 'data') window.api.closeView(tab.data.id)
+      const all = ref.current.tabs
+      const at = all.findIndex((t) => t.id === id)
+      const left = all.filter((t) => t.id !== id)
+      setTabs((now) => now.filter((t) => t.id !== id))
+      if (ref.current.activeId === id) setActiveId(left[Math.min(at, left.length - 1)]?.id ?? null)
+      files.current.delete(id)
+    },
+    [save]
+  )
+
+  /** Pick up edits made by git or another program, unless there are unsaved ones here. */
+  const refreshFiles = useCallback(async () => {
+    setTick((n) => n + 1)
+    for (const tab of ref.current.tabs) {
+      const file = files.current.get(tab.id)
+      if (tab.kind !== 'file' || !tab.path || !file?.view) continue
+      const onDisk = await window.api.mtime(tab.path).catch(() => null)
+      if (onDisk === null || onDisk === file.mtime) continue
+      const doc = file.view.state.doc
+      if (file.saved && !doc.eq(file.saved)) continue
+      const fresh = await window.api.read(tab.path).catch(() => null)
+      if (!fresh || !file.view.state.doc.eq(doc)) continue
+      file.mtime = fresh.mtime
+      const text = fresh.text.replace(/\r\n?/g, '\n')
+      if (text !== doc.toString()) file.view.dispatch({ changes: { from: 0, to: doc.length, insert: text } })
+      file.saved = file.view.state.doc
+      patch(tab.id, { dirty: false })
+    }
+  }, [patch])
+
+  useEffect(() => {
+    const onFocus = (): void => void refreshFiles()
+    window.addEventListener('focus', onFocus)
+    const off = window.api.onFilesChanged(onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      off()
+    }
+  }, [refreshFiles])
+
+  useEffect(() => {
+    window.api.setUnsaved(tabs.flatMap((t) => (t.kind === 'file' && t.dirty ? [t.name] : [])))
+  }, [tabs])
+
+  useEffect(
+    () =>
+      window.api.onSaveAll(async () => {
+        for (const t of ref.current.tabs) {
+          if (t.kind !== 'file' || !t.dirty) continue
+          setActiveId(t.id)
+          if (!(await save(t.id))) return false
+        }
+        return true
+      }),
+    [save]
+  )
+
+  // Come back to the files that were open last time.
+  const memory = `open:${project.root}`
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current) return
+    restored.current = true
+    const list = JSON.parse(localStorage.getItem(memory) ?? '[]') as string[]
+    void (async () => {
+      for (const path of list) if ((await window.api.mtime(path).catch(() => null)) !== null) await openFile(path)
+    })()
+  }, [memory, openFile])
+  useEffect(() => {
+    if (tabs.length || activeId) {
+      localStorage.setItem(memory, JSON.stringify(tabs.flatMap((t) => (t.kind === 'file' && t.path ? [t.path] : []))))
+    }
+  }, [tabs, activeId, memory])
+
+  // --- R ------------------------------------------------------------------------
+  useEffect(() => {
+    const offStatus = window.api.onStatus((s) => {
+      setStatus(s)
+      if (s.state === 'starting' || s.state === 'stopped') setObjects([])
+    })
+    const offState = window.api.onState((s) => {
+      setVersion(s.version)
+      setObjects(s.objects)
+      if (!s.views.length) return
+      // Viewing the same thing again replaces its tab.
+      const fresh = s.views.map((data): DataTab => ({ kind: 'data', id: `data:${data.title}`, name: data.title, data }))
+      for (const old of ref.current.tabs) {
+        if (old.kind === 'data' && fresh.some((f) => f.id === old.id)) window.api.closeView(old.data.id)
+      }
+      setTabs((all) => {
+        const next = [...all]
+        for (const f of fresh) {
+          const at = next.findIndex((t) => t.id === f.id)
+          if (at < 0) next.push(f)
+          else next[at] = f
+        }
+        return next
+      })
+      setActiveId(fresh[fresh.length - 1].id)
+    })
+    return () => {
+      offStatus()
+      offState()
+    }
+  }, [])
+
+  const command = useCallback(
+    (name: Command) => {
+      const { tabs: all, activeId: id } = ref.current
+      const tab = all.find((t) => t.id === id)
+      const view = tab?.kind === 'file' ? files.current.get(tab.id)?.view : null
+      const rCode = tab?.kind === 'file' && isR(tab.name)
+      switch (name) {
+        case 'new-file': return newFile()
+        case 'save': return void (tab?.kind === 'file' && save(tab.id))
+        case 'close-tab': return void (tab && closeTab(tab.id))
+        case 'run': {
+          const code = view && takeCodeToRun(view, rCode)
+          if (code?.trim()) window.api.runCode(code)
+          return
+        }
+        case 'run-file': return void (view && rCode && window.api.runCode(view.state.doc.toString()))
+        case 'format': {
+          if (!view) return
+          if (!rCode) return setMessage('Only R files can be formatted for now')
+          return setMessage(format(view))
+        }
+        case 'insert-pipe': return void (view && insert(view, ' %>% '))
+        case 'interrupt': return window.api.interrupt()
+        case 'restart': {
+          terminal.current?.reset()
+          return void window.api.restartR()
+        }
+        case 'focus-editor': return view?.focus()
+        case 'focus-console': return terminal.current?.focus()
+      }
+    },
+    [newFile, save, closeTab]
+  )
+  useEffect(() => window.api.onCommand(command), [command])
+
+  // --- Layout ---------------------------------------------------------------------
+  const startResize = (e: React.PointerEvent): void => {
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    let height = consoleHeight
+    const move = (m: PointerEvent): void => {
+      height = Math.round(Math.min(window.innerHeight - 200, Math.max(100, window.innerHeight - m.clientY)))
+      setConsoleHeight(height)
+    }
+    handle.addEventListener('pointermove', move as EventListener)
+    handle.addEventListener(
+      'lostpointercapture',
+      () => {
+        handle.removeEventListener('pointermove', move as EventListener)
+        localStorage.setItem('console-height', String(height))
+      },
+      { once: true }
+    )
+  }
+
+  const changed = (id: string): void => {
+    const file = files.current.get(id)
+    if (!file?.view || !file.saved) return
+    const dirty = !file.view.state.doc.eq(file.saved)
+    const tab = ref.current.tabs.find((t) => t.id === id)
+    if (tab?.kind === 'file' && tab.dirty !== dirty) patch(id, { dirty })
+  }
+
+  return (
+    <div className="app">
+      <Sidebar
+        project={project}
+        tick={tick}
+        current={active?.kind === 'file' ? active.path : null}
+        objects={objects}
+        onOpen={(path) => {
+          const already = tabs.find((t) => t.kind === 'file' && t.path === path)
+          if (already) setActiveId(already.id)
+          else void openFile(path)
+        }}
+      />
+      <main className="main">
+        <div className="tabs" role="tablist">
+          {tabs.map((t) => (
+            <div key={t.id} className="tab" data-active={t.id === activeId || undefined}>
+              <button role="tab" aria-selected={t.id === activeId} title={t.kind === 'file' ? (t.path ?? t.name) : t.name} onClick={() => setActiveId(t.id)}>
+                {t.kind === 'data' && <TableIcon />}
+                {t.name}
+              </button>
+              <button
+                className={`close${t.kind === 'file' && t.dirty ? ' dirty' : ''}`}
+                aria-label={`Close ${t.name}${t.kind === 'file' && t.dirty ? ' (unsaved changes)' : ''}`}
+                onClick={() => void closeTab(t.id)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          ))}
+          <span className="spacer" />
+          {active?.kind === 'file' && isR(active.name) && (
+            <div className="actions">
+              <button className="text" title="Format (⇧⌘A)" onClick={() => command('format')}>Format</button>
+              <button className="text" title="Run line or selection (⌘↩)" onClick={() => command('run')}>Run</button>
+            </div>
+          )}
+        </div>
+        <div className="panes">
+          {tabs.map((t) =>
+            t.kind === 'file' ? (
+              <FilePane
+                key={t.id}
+                text={t.text}
+                rCode={isR(t.name)}
+                active={t.id === activeId}
+                onReady={(view) => {
+                  const file = files.current.get(t.id)
+                  if (!file) return
+                  file.view = view
+                  if (view) file.saved ??= view.state.doc
+                }}
+                onChange={() => changed(t.id)}
+              />
+            ) : (
+              <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} />
+            )
+          )}
+          {!tabs.length && (
+            <div className="blank">
+              <p>Open a file from the list, or press <kbd>⌘N</kbd> for a new one.</p>
+              <p><kbd>⌘↩</kbd> runs the code under the cursor. <kbd>⇧⌘A</kbd> formats it.</p>
+            </div>
+          )}
+          {message && <div className="toast" role="alert">{message}</div>}
+        </div>
+        <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={startResize} />
+        <ConsolePane
+          status={status}
+          version={version}
+          height={consoleHeight}
+          onReady={(t) => (terminal.current = t)}
+          onRestart={() => command('restart')}
+        />
+      </main>
+    </div>
+  )
+}
