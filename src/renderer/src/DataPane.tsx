@@ -30,7 +30,7 @@ export function DataPane({ data, active }: Props): React.JSX.Element {
 
   // --- Column widths: fit the names and the first rows, then follow the mouse ---
   const [widths, setWidths] = useState<number[]>(() =>
-    data.columns.map((c) => Math.round(Math.min(360, Math.max(72, Math.max(c.name.length * 7.6 + 34, c.chars * 7.4 + 26)))))
+    data.columns.map((c) => Math.round(Math.min(360, Math.max(84, Math.max(c.name.length * 8 + 34, c.chars * 8.6 + 28)))))
   )
   const numberWidth = Math.max(44, String(data.rows).length * 8 + 24)
   const lefts = useMemo(() => {
@@ -197,7 +197,7 @@ export function DataPane({ data, active }: Props): React.JSX.Element {
                   {showFilters && (
                     <input
                       aria-label={`Filter ${col.name}`}
-                      placeholder={NUMERIC.has(col.type) ? '> 10' : 'contains'}
+                      placeholder={NUMERIC.has(col.type) ? '> 10' : col.type === 'date' ? '> 2026-01-31' : 'contains'}
                       spellCheck={false}
                       value={typed[c + 1] ?? ''}
                       onChange={(e) => setTyped((f) => ({ ...f, [c + 1]: e.target.value }))}
