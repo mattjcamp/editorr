@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Command, DataSet, FileContents, Project, RObject, RStatus } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
-import { format, insert, isR, takeCodeToRun } from './editor'
+import { format, insert, isR, languageOf, takeCodeToRun } from './editor'
 import { FilePane } from './FilePane'
 import { CloseIcon, TableIcon } from './icons'
 import { Sidebar } from './Sidebar'
@@ -274,16 +274,13 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         case 'save': return void (tab?.kind === 'file' && save(tab.id))
         case 'close-tab': return void (tab && closeTab(tab.id))
         case 'run': {
+          if (tab && languageOf(tab.name) === 'sql') return setMessage('The console runs R, so run this SQL from an R file')
           const code = view && takeCodeToRun(view, rCode)
           if (code?.trim()) window.api.runCode(code)
           return
         }
         case 'run-file': return void (view && rCode && window.api.runCode(view.state.doc.toString()))
-        case 'format': {
-          if (!view) return
-          if (!rCode) return setMessage('Only R files can be formatted for now')
-          return setMessage(format(view))
-        }
+        case 'format': return void (view && tab && setMessage(format(view, languageOf(tab.name))))
         case 'insert-assign':
         case 'insert-pipe': {
           const text = name === 'insert-pipe' ? ' %>% ' : ' <- '
@@ -380,10 +377,12 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
             </div>
           ))}
           <span className="spacer" />
-          {active?.kind === 'file' && isR(active.name) && (
+          {active?.kind === 'file' && languageOf(active.name) && (
             <div className="actions">
               <button className="text" title="Format (⇧⌘A)" onClick={() => command('format')}>Format</button>
-              <button className="text" title="Run line or selection (⌘↩)" onClick={() => command('run')}>Run</button>
+              {isR(active.name) && (
+                <button className="text" title="Run line or selection (⌘↩)" onClick={() => command('run')}>Run</button>
+              )}
             </div>
           )}
         </div>
@@ -393,7 +392,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
               <FilePane
                 key={t.id}
                 text={t.text}
-                rCode={isR(t.name)}
+                language={languageOf(t.name)}
                 active={t.id === activeId}
                 onReady={(view) => {
                   const file = files.current.get(t.id)

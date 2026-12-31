@@ -1,17 +1,17 @@
 import { EditorState, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useRef } from 'react'
-import { editorExtensions } from './editor'
+import { editorExtensions, type Language } from './editor'
 
 interface Props {
   text: string
-  rCode: boolean
+  language: Language
   active: boolean
   onReady(view: EditorView | null): void
   onChange(): void
 }
 
-export function FilePane({ text, rCode, active, onReady, onChange }: Props): React.JSX.Element {
+export function FilePane({ text, language, active, onReady, onChange }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   const latest = useRef({ onReady, onChange })
@@ -23,7 +23,7 @@ export function FilePane({ text, rCode, active, onReady, onChange }: Props): Rea
   useEffect(() => {
     const v = new EditorView({
       parent: host.current!,
-      state: EditorState.create({ doc: doc.current ?? text, extensions: editorExtensions(rCode, () => latest.current.onChange()) })
+      state: EditorState.create({ doc: doc.current ?? text, extensions: editorExtensions(language, () => latest.current.onChange()) })
     })
     view.current = v
     latest.current.onReady(v)
@@ -33,7 +33,7 @@ export function FilePane({ text, rCode, active, onReady, onChange }: Props): Rea
       v.destroy()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rCode])
+  }, [language])
 
   useEffect(() => {
     if (!active) return

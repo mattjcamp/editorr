@@ -72,7 +72,7 @@ const r = StreamLanguage.define<State>({
 })
 
 /** Colours from GitHub's light theme. */
-const github = HighlightStyle.define([
+export const github = HighlightStyle.define([
   { tag: t.comment, color: '#59636e' },
   { tag: t.string, color: '#0a3069' },
   { tag: [t.number, t.atom], color: '#0550ae' },

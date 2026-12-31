@@ -167,6 +167,18 @@ try {
   await page.getByRole('button', { name: 'Start R' }).click()
   await until('R starts again', () => page.locator('.status.ready').isVisible())
 
+  await page.locator('.files .row', { hasText: 'orders.sql' }).click()
+  const query = page.locator('.pane:not([hidden]) .cm-content')
+  await until('SQL is coloured', async () =>
+    (await query.locator('span', { hasText: /^select$/ }).evaluate((el) => getComputedStyle(el).color)) === 'rgb(207, 34, 46)')
+  await command('run')
+  await until('running SQL says to use R', () => page.locator('.toast', { hasText: 'from an R file' }).isVisible())
+  await page.getByRole('button', { name: 'Format' }).click()
+  await until('SQL is formatted', async () => /SELECT\n  r\.region\n  , count\(\*\) AS orders\n/.test(await query.innerText()))
+  await shot('sql')
+  await command('save')
+  await until('and saved', async () => /^FROM sales s$/m.test(readFileSync(join(project, 'orders.sql'), 'utf8')))
+
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
   })

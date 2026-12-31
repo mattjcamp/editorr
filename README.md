@@ -29,7 +29,7 @@ The most common workflow for me is using R like a powerful command-line workbook
 
 ## First version
 
-A small app to find out whether this is worth continuing. It opens a project folder, edits R files, runs them in a real R console, formats code, and shows datasets as a table. Plots, SQL and Markdown come later. (Until then `plot()` opens its own window, as it does from a terminal.)
+A small app to find out whether this is worth continuing. It opens a project folder, edits R and SQL files, runs R in a real console, formats code, and shows datasets as a table. Plots and Markdown come later. (Until then `plot()` opens its own window, as it does from a terminal.)
 
 You need [R](https://cran.r-project.org) and [Node.js](https://nodejs.org) 22.12 or newer.
 
@@ -61,13 +61,34 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 - When arguments are split over lines, the comma leads the line. They are split when they don't fit in 80 characters, or when you split them yourself.
 - Verbs that make columns, such as `mutate()` and `summarise()`, give each column a line.
 
-Formatting only moves white space and comments. It checks that nothing else changed, and leaves the file alone if it did.
+SQL files follow the same idea:
+
+```sql
+SELECT
+  r.region
+  , COUNT(*) AS orders
+FROM sales s
+JOIN regions r ON r.id = s.region_id
+WHERE s.year = 2026
+  AND s.amount > 0
+GROUP BY r.region
+```
+
+- Each step, such as `FROM`, a `JOIN` or `WHERE`, goes on its own line, and so does each condition. A plain `SELECT * FROM sales` can stay on one line.
+- Two or more columns get a line each, with the comma in front.
+- Keywords are in capitals. Names and functions stay as you typed them.
+- It knows queries, `INSERT`, `UPDATE`, `DELETE`, and creating tables and views, as written for PostgreSQL, SQL Server and SQLite. Anything else, such as a stored procedure, stays exactly as it is.
+
+SQL files are only edited here. To run one, call it from R.
+
+Formatting only moves white space and comments, and puts SQL keywords in capitals. It checks that nothing else changed, and leaves the file alone if it did.
 
 ### Working on it
 
 | Where | What |
 | --- | --- |
 | `src/r` | Reading and formatting R code. No dependencies, so it can be used elsewhere |
+| `src/sql` | The same for SQL |
 | `src/main` | The app itself: windows, files, and the R process |
 | `src/renderer` | What you see |
 | `resources/bridge.R` | Loaded into R so the app can read the environment and datasets |
