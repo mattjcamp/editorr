@@ -42,7 +42,7 @@ jobs:
         run: |
           npm run install-app
           codesign --verify --deep --strict /Applications/editorr.app
-          AS_FROM_DOCK=1 EDITORR_APP=/Applications/editorr.app/Contents/MacOS/editorr node test/app/smoke.mjs
+          REAL_KEYS=1 AS_FROM_DOCK=1 EDITORR_APP=/Applications/editorr.app/Contents/MacOS/editorr node test/app/smoke.mjs
       - name: Open a folder with it, as Finder does
         run: |
           mkdir -p "$RUNNER_TEMP/from-finder"

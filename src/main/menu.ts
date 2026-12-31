@@ -35,6 +35,8 @@ export function buildMenu(openProject: (from?: BrowserWindow) => void): Menu {
         command('Run Whole File', 'run-file', 'CmdOrCtrl+Shift+Enter'),
         { type: 'separator' },
         command('Format', 'format', 'CmdOrCtrl+Shift+A'),
+        // The window handles this key itself (see App.tsx). Here it is for show.
+        command('Insert Assignment', 'insert-assign', 'Alt+-'),
         command('Insert Pipe', 'insert-pipe', 'CmdOrCtrl+Shift+M')
       ]
     },
