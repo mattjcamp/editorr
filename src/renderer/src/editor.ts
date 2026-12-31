@@ -10,7 +10,9 @@ import {
 } from '@codemirror/view'
 import { formatR, formatRange, RSyntaxError } from '../../r/format'
 import { statementAt } from '../../r/statements'
+import { formatSql, formatSqlRange, SqlSyntaxError } from '../../sql/format'
 import { rSupport } from './rLanguage'
+import { sqlSupport } from './sqlLanguage'
 
 const theme = EditorView.theme({
   '&': { height: '100%', fontSize: '13px', color: 'var(--text)', backgroundColor: 'var(--surface)' },
@@ -74,7 +76,13 @@ async function complete(cx: CompletionContext): Promise<CompletionResult | null>
 
 export const isR = (name: string): boolean => /\.r$/i.test(name) || name === '.Rprofile'
 
-export function editorExtensions(rCode: boolean, onChange: () => void): Extension {
+/** The languages that get colours and formatting. Anything else is plain text. */
+export type Language = 'r' | 'sql' | null
+
+export const languageOf = (name: string): Language => (isR(name) ? 'r' : /\.sql$/i.test(name) ? 'sql' : null)
+
+export function editorExtensions(language: Language, onChange: () => void): Extension {
+  const rCode = language === 'r'
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -86,7 +94,7 @@ export function editorExtensions(rCode: boolean, onChange: () => void): Extensio
     highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
-    rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })] : EditorView.lineWrapping,
+    rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })] : language === 'sql' ? sqlSupport() : EditorView.lineWrapping,
     Prec.high(keymap.of(rCode ? [{ key: 'Alt--', run: (v) => insert(v, ' <- ') }] : [])),
     keymap.of([
       { key: 'Tab', run: (v) => acceptCompletion(v) || insertTab(v), shift: indentLess },
@@ -132,12 +140,14 @@ export function takeCodeToRun(view: EditorView, rCode: boolean): string | null {
 }
 
 /** Format the selected statements, or the whole file. Returns a message if it can't. */
-export function format(view: EditorView): string | null {
+export function format(view: EditorView, language: Language): string | null {
+  if (!language) return 'Only R and SQL files can be formatted for now'
+  const [whole, part] = language === 'r' ? [formatR, formatRange] : [formatSql, formatSqlRange]
   const { state } = view
   const src = state.doc.toString()
   const sel = state.selection.main
   try {
-    const range = sel.empty ? { from: 0, to: src.length, text: formatR(src) } : formatRange(src, sel.from, sel.to)
+    const range = sel.empty ? { from: 0, to: src.length, text: whole(src) } : part(src, sel.from, sel.to)
     if (!range || src.slice(range.from, range.to) === range.text) return null
     // Keep the cursor on the same piece of code: count the characters that aren't space.
     const solid = src.slice(range.from, Math.max(range.from, sel.head)).replace(/\s/g, '').length
@@ -153,7 +163,7 @@ export function format(view: EditorView): string | null {
     })
     return null
   } catch (e) {
-    if (!(e instanceof RSyntaxError)) return (e as Error).message
+    if (!(e instanceof RSyntaxError || e instanceof SqlSyntaxError)) return (e as Error).message
     const line = state.doc.lineAt(Math.min(e.offset, src.length))
     return `Can't format yet. Line ${line.number}: ${e.message}`
   }
