@@ -47,8 +47,8 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 | ⌘↩ | Run the selection, or the whole statement under the cursor |
 | ⇧⌘↩ | Run the whole file |
 | ⇧⌘A | Format the selection or the file |
-| ⇧⌘M | Insert `%>%` |
-| ⌥- | Insert `<-` |
+| ⌥- | Insert `<-`, in the editor or the console |
+| ⇧⌘M | Insert `%>%`, in the editor or the console |
 | ⌘. | Stop R |
 | ⇧⌘0 | Restart R |
 | ⌃1, ⌃2 | Go to the editor or the console |

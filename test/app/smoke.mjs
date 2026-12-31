@@ -1,6 +1,7 @@
 // Drives the real app with a real R: open a project, run code, format it, look
 // at a dataset. Needs R. Run it with `npm run test:app`.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -134,6 +135,27 @@ try {
   await page.keyboard.press('Enter')
   await until('completion inserts one', async () => (await page.locator('.cm-content').innerText()).includes('sales$region'))
 
+  await page.locator('.xterm-helper-textarea').focus()
+  // Real key presses go through macOS, where Option+- is also a way to type a dash.
+  const optionMinus = async () => {
+    if (!process.env.REAL_KEYS) return page.keyboard.press('Alt+-')
+    await app.evaluate(({ app }) => app.focus({ steal: true }))
+    await page.waitForTimeout(300)
+    execFileSync('osascript', ['-e', 'tell application "System Events" to key code 27 using option down'])
+  }
+  await page.keyboard.type('typed')
+  await optionMinus()
+  await page.waitForTimeout(300)
+  await page.keyboard.type('41 + 1\n')
+  await until('Option+- assigns in the console', async () => /> typed <- 41 \+ 1/.test(await terminal()))
+  await until('and R understood it', () => object('typed').isVisible())
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('fresh')
+  await optionMinus()
+  await page.waitForTimeout(300)
+  await page.keyboard.type('1')
+  await until('and in the editor', async () => /^fresh <- 1$/m.test(await page.locator('.cm-content').innerText()))
   await page.locator('.xterm-helper-textarea').focus()
   await page.keyboard.type('Sys.sleep(60)\n')
   await until('the console shows that R is running', () => page.locator('.status.busy').isVisible())

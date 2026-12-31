@@ -4,7 +4,7 @@ import {
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewlineAndIndent } from '@codemirror/commands'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { EditorState, Prec, type Extension } from '@codemirror/state'
+import { EditorState, type Extension } from '@codemirror/state'
 import {
   drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers
 } from '@codemirror/view'
@@ -95,7 +95,6 @@ export function editorExtensions(language: Language, onChange: () => void): Exte
     highlightSelectionMatches(),
     search({ top: true }),
     rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })] : language === 'sql' ? sqlSupport() : EditorView.lineWrapping,
-    Prec.high(keymap.of(rCode ? [{ key: 'Alt--', run: (v) => insert(v, ' <- ') }] : [])),
     keymap.of([
       { key: 'Tab', run: (v) => acceptCompletion(v) || insertTab(v), shift: indentLess },
       { key: 'Enter', run: insertNewlineAndIndent },

@@ -35,6 +35,7 @@ interface OpenFile {
 }
 
 const baseName = (path: string): string => path.split('/').pop()!
+const inConsole = (): boolean => !!document.activeElement?.closest('.console-text')
 let untitled = 0
 
 export function App(): React.JSX.Element | null {
@@ -280,7 +281,13 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         }
         case 'run-file': return void (view && rCode && window.api.runCode(view.state.doc.toString()))
         case 'format': return void (view && tab && setMessage(format(view, languageOf(tab.name))))
-        case 'insert-pipe': return void (view && insert(view, ' %>% '))
+        case 'insert-assign':
+        case 'insert-pipe': {
+          const text = name === 'insert-pipe' ? ' %>% ' : ' <- '
+          if (inConsole()) window.api.type(text)
+          else if (view && rCode) insert(view, text)
+          return
+        }
         case 'interrupt': return window.api.interrupt()
         case 'restart': {
           terminal.current?.reset()
@@ -293,6 +300,22 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
     [newFile, save, closeTab]
   )
   useEffect(() => window.api.onCommand(command), [command])
+
+  // On a Mac, Option+- types a dash, and the editor and console would both take it
+  // as one. Catch it before they do.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.code !== 'Minus' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+      const { tabs: all, activeId: id } = ref.current
+      const inR = document.activeElement?.closest('.cm-content') && all.some((t) => t.id === id && t.kind === 'file' && isR(t.name))
+      if (!inR && !inConsole()) return
+      e.preventDefault()
+      e.stopPropagation()
+      command('insert-assign')
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [command])
 
   // --- Layout ---------------------------------------------------------------------
   const startResize = (e: React.PointerEvent): void => {

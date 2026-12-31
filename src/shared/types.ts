@@ -79,7 +79,7 @@ export interface Project {
 
 export type Command =
   | 'new-file' | 'save' | 'close-tab'
-  | 'run' | 'run-file' | 'format' | 'insert-pipe'
+  | 'run' | 'run-file' | 'format' | 'insert-assign' | 'insert-pipe'
   | 'interrupt' | 'restart' | 'focus-editor' | 'focus-console'
 
 export type SaveResult = { saved: true; file: FileContents } | { saved: false }
