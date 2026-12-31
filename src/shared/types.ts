@@ -90,6 +90,8 @@ export interface Api {
   openProject(path?: string): Promise<void>
   list(dir: string): Promise<FileEntry[]>
   read(path: string): Promise<FileContents>
+  /** A picture as a data: address, or null if it can't be shown. */
+  image(path: string): Promise<string | null>
   /** `path` null asks for a name. `mtime` guards against overwriting newer edits. */
   save(path: string | null, text: string, mtime: number): Promise<SaveResult>
   mtime(path: string): Promise<number | null>

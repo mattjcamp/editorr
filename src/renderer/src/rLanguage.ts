@@ -14,7 +14,7 @@ interface State {
   depth: string[]
 }
 
-const r = StreamLanguage.define<State>({
+export const rLanguage = StreamLanguage.define<State>({
   name: 'r',
   startState: () => ({ until: null, depth: [] }),
   copyState: (s) => ({ until: s.until, depth: [...s.depth] }),
@@ -127,7 +127,7 @@ export function indentAfter(before: string, after: string): number {
 
 export function rSupport(): Extension {
   return [
-    new LanguageSupport(r),
+    new LanguageSupport(rLanguage),
     syntaxHighlighting(github),
     bracketMatching(),
     indentOnInput(),

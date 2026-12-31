@@ -29,7 +29,7 @@ The most common workflow for me is using R like a powerful command-line workbook
 
 ## First version
 
-A small app to find out whether this is worth continuing. It opens a project folder, edits R and SQL files, runs R in a real console, formats code, and shows datasets as a table. Plots and Markdown come later. (Until then `plot()` opens its own window, as it does from a terminal.)
+A small app to find out whether this is worth continuing. It opens a project folder, edits R, SQL and Markdown files, runs R in a real console, formats code, and shows datasets as a table. Plots come later. (Until then `plot()` opens its own window, as it does from a terminal.)
 
 You need [R](https://cran.r-project.org) and [Node.js](https://nodejs.org) 22.12 or newer.
 
@@ -82,6 +82,16 @@ GROUP BY r.region
 SQL files are only edited here. To run one, call it from R.
 
 Formatting only moves white space and comments, and puts SQL keywords in capitals. It checks that nothing else changed, and leaves the file alone if it did.
+
+### Markdown
+
+A Markdown file looks finished while you write it. The line with the cursor shows its plain text, and only that line. When you go to the console, the whole file looks finished.
+
+- This covers headings, lists, tasks, quotes, tables, links, code and pictures. R and SQL code gets its colours.
+- Click a checkbox to tick it. ⌘-click a link to open it, in your browser or as a tab here.
+- Enter continues a list, and Tab moves an item under the one above it.
+- Pictures show if they are in the project. Ones from the web show their description instead.
+- R Markdown and Quarto files (`.Rmd`, `.qmd`) open the same way.
 
 ### Working on it
 

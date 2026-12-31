@@ -15,6 +15,7 @@ const api: Api = {
   openProject: (path) => ipcRenderer.invoke('open-project', path),
   list: (dir) => ipcRenderer.invoke('list', dir),
   read: (path) => ipcRenderer.invoke('read', path),
+  image: (path) => ipcRenderer.invoke('image', path),
   save: (path, text, mtime) => ipcRenderer.invoke('save', path, text, mtime),
   mtime: (path) => ipcRenderer.invoke('mtime', path),
   confirmDiscard: (name) => ipcRenderer.invoke('confirm-discard', name),

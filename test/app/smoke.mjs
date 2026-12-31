@@ -163,8 +163,8 @@ try {
   await command('interrupt')
   await until('Stop interrupts R', () => page.locator('.status.ready').isVisible())
   await page.keyboard.type('q()\n')
-  await until('quitting R offers a restart', () => page.getByRole('button', { name: 'Start R' }).isVisible())
-  await page.getByRole('button', { name: 'Start R' }).click()
+  await until('quitting R offers a restart', () => page.getByRole('button', { name: 'Start R', exact: true }).isVisible())
+  await page.getByRole('button', { name: 'Start R', exact: true }).click()
   await until('R starts again', () => page.locator('.status.ready').isVisible())
 
   await page.locator('.files .row', { hasText: 'orders.sql' }).click()
@@ -178,6 +178,33 @@ try {
   await shot('sql')
   await command('save')
   await until('and saved', async () => /^FROM sales s$/m.test(readFileSync(join(project, 'orders.sql'), 'utf8')))
+
+  await page.locator('.files .row', { hasText: 'notes.md' }).click()
+  const notes = page.locator('.pane:not([hidden]) .cm-content')
+  const shown = (text) => notes.locator('.cm-line').filter({ hasText: text }).first().innerText()
+  await until('Markdown looks finished', async () =>
+    (await shown('most regions')) === 'Orders grew in most regions, with a small dip in South. See the R script or the R website.')
+  assert.equal(await shown('Sales review'), '# Sales review')
+  await shot('markdown')
+  const column = async (text) => (await notes.locator('.cm-md-cell', { hasText: text }).boundingBox()).x
+  assert.equal(await column('Best so far'), await column('Notes'))
+  await notes.getByText('South', { exact: true }).last().click()
+  await until('clicking a line shows its plain text', async () => (await shown('280')) === '| South | 280 | |')
+  assert.equal(await shown('Sales review'), 'Sales review')
+  assert.equal(await page.evaluate(() => getSelection().toString()), '')
+  await shot('markdown-row')
+  // Up and down stop at every line, also the thin one under the table's header.
+  for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowUp')
+  await until('the arrow keys reach every line', async () => (await shown('---')) === '| --- | ---: | --- |')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+  await until('pictures load', () =>
+    notes.locator('.cm-md-image img').evaluate((img) => img.naturalWidth === 360, null, { timeout: 500 }).catch(() => false))
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
+  await notes.locator('input[type=checkbox]').first().click()
+  await command('save')
+  await until('ticking a task changes the file', async () => /^- \[x\] Update the totals$/m.test(readFileSync(join(project, 'notes.md'), 'utf8')))
+  await notes.getByText('R script').click({ modifiers: ['ControlOrMeta'] })
+  await until('a link to a file opens it', async () => (await page.locator('.tab[data-active]').innerText()).includes('analysis.R'))
 
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })

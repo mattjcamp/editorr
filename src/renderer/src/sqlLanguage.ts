@@ -23,7 +23,7 @@ interface State {
   comment: boolean
 }
 
-const sql = StreamLanguage.define<State>({
+export const sqlLanguage = StreamLanguage.define<State>({
   name: 'sql',
   startState: () => ({ until: null, comment: false }),
   copyState: (s) => ({ ...s }),
@@ -82,7 +82,7 @@ export function sqlIndent(before: string): number {
 
 export function sqlSupport(): Extension {
   return [
-    new LanguageSupport(sql),
+    new LanguageSupport(sqlLanguage),
     syntaxHighlighting(github),
     bracketMatching(),
     indentUnit.of('  '),
