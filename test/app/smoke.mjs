@@ -150,8 +150,12 @@ try {
   if (shots) await (await app.firstWindow()).screenshot({ path: join(shots, 'failed.png') }).catch(() => {})
   process.exitCode = 1
 } finally {
-  // Skip the "unsaved changes" question.
+  // Skip the "unsaved changes" question, and wait until the app is really gone.
+  const child = app.process()
+  const gone = child.exitCode !== null ? null : new Promise((r) => child.once('exit', r))
   await Promise.race([app.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 3000))])
-  rmSync(dir, { recursive: true, force: true })
+  await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))])
+  // Electron's helpers can still write their last files for a moment after that.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   process.exit()
 }
