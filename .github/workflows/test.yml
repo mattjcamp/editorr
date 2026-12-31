@@ -35,6 +35,10 @@ jobs:
         env:
           SHOTS: ${{ runner.temp }}
       - name: Install editorr.app and test that, as if started from the Dock
+        env:
+          # Sign it as it would be on your own Mac. That takes no certificate or
+          # secret, so it is safe in pull requests, where it is off by default.
+          CSC_FOR_PULL_REQUEST: true
         run: |
           npm run install-app
           codesign --verify --deep --strict /Applications/editorr.app
