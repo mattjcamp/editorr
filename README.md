@@ -55,6 +55,8 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
+Click a picture in the file list to see it in a tab. It updates when the file does, so a plot you save again from R stays current. SVG files also have an **Edit as text** button.
+
 ### How code is formatted
 
 - Each function in a pipeline goes on its own line. A single step can stay where you put it.

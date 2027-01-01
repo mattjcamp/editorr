@@ -1,14 +1,12 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { extname, join, relative, isAbsolute } from 'node:path'
+import { join, relative, isAbsolute } from 'node:path'
+import { imageType } from '../shared/images'
 import type { FileContents, FileEntry } from '../shared/types'
 
 const HIDDEN = new Set(['node_modules', '__pycache__'])
 const DOTFILES = new Set(['.Rprofile', '.Renviron', '.gitignore', '.Rbuildignore', '.lintr'])
 const MAX_SIZE = 5 << 20
 const MAX_IMAGE = 25 << 20
-const IMAGES: Record<string, string> = {
-  '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp', '.svg': 'svg+xml'
-}
 
 export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path)
@@ -47,7 +45,7 @@ export async function read(path: string): Promise<FileContents> {
 }
 
 export async function image(path: string): Promise<string | null> {
-  const type = IMAGES[extname(path).toLowerCase()]
+  const type = imageType(path)
   const info = await stat(path).catch(() => null)
   if (!type || !info?.isFile() || info.size > MAX_IMAGE) return null
   return `data:image/${type};base64,${(await readFile(path)).toString('base64')}`
