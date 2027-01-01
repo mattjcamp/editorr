@@ -206,6 +206,31 @@ try {
   await notes.getByText('R script').click({ modifiers: ['ControlOrMeta'] })
   await until('a link to a file opens it', async () => (await page.locator('.tab[data-active]').innerText()).includes('analysis.R'))
 
+  const plot = (width) => `png("plots/totals.png", ${width}, 500); barplot(c(North = 420, South = 280, East = 510), col = "#0969da", border = NA); invisible(dev.off())\n`
+  const picture = page.locator('.picture:not([hidden]) img')
+  const width = (n) => () => picture.evaluate((img) => img.naturalWidth, null, { timeout: 500 }).then((w) => w === n, () => false)
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type(plot(800))
+  await page.locator('.files .row', { hasText: 'plots' }).click()
+  await page.locator('.files .row', { hasText: 'totals.png' }).click()
+  await until('clicking a picture shows it', width(800))
+  await shot('picture')
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type(plot(3000))
+  await until('a plot saved again updates', width(3000))
+  const [img, pane] = [await picture.boundingBox(), await page.locator('.panes').boundingBox()]
+  assert.ok(img.width <= pane.width && img.height <= pane.height && Math.abs(img.width / img.height - 6) < 0.1, JSON.stringify(img))
+
+  await page.locator('.files .row', { hasText: 'orders.svg' }).click()
+  await until('an SVG shows as a picture', width(360))
+  await page.getByRole('button', { name: 'Edit as text' }).click()
+  await until('and can be edited as text', async () => (await page.locator('.pane:not([hidden]) .cm-content').innerText()).startsWith('<svg'))
+  await page.locator('.files .row', { hasText: 'orders.svg' }).click()
+  await until('clicking it again goes back to the picture', width(360))
+  writeFileSync(join(project, 'plots/broken.png'), 'not a picture')
+  await page.locator('.files .row', { hasText: 'broken.png' }).click()
+  await until('a damaged picture says so', () => page.locator('.picture p', { hasText: "broken.png can't be shown" }).isVisible())
+
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
   })

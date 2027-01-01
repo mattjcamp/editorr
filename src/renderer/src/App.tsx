@@ -2,12 +2,14 @@ import type { Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { Terminal } from '@xterm/xterm'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { imageType } from '../../shared/images'
 import type { Command, DataSet, FileContents, Project, RObject, RStatus } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
 import { canFormat, format, insert, isR, languageOf, takeCodeToRun } from './editor'
 import { FilePane } from './FilePane'
-import { CloseIcon, TableIcon } from './icons'
+import { CloseIcon, PictureIcon, TableIcon } from './icons'
+import { ImagePane } from './ImagePane'
 import { Sidebar } from './Sidebar'
 
 interface FileTab {
@@ -24,7 +26,13 @@ interface DataTab {
   name: string
   data: DataSet
 }
-type Tab = FileTab | DataTab
+interface ImageTab {
+  kind: 'image'
+  id: string
+  name: string
+  path: string
+}
+type Tab = FileTab | DataTab | ImageTab
 
 /** What we know about a file that React doesn't need to draw. */
 interface OpenFile {
@@ -99,9 +107,16 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   }, [message])
 
   // --- Files -----------------------------------------------------------------
-  const openFile = useCallback(async (path: string): Promise<void> => {
-    const already = ref.current.tabs.find((t) => t.id === path || (t.kind === 'file' && t.path === path))
+  const openFile = useCallback(async (path: string, asText = false): Promise<void> => {
+    const picture = !asText && !!imageType(path)
+    const already = ref.current.tabs.find((t) => t.kind === (picture ? 'image' : 'file') && 'path' in t && t.path === path)
     if (already) return setActiveId(already.id)
+    // An SVG can be open as a picture and as text at once, so they need their own ids.
+    const id = picture ? `image:${path}` : path
+    if (picture) {
+      setTabs((all) => (all.some((t) => t.id === id) ? all : [...all, { kind: 'image', id, name: baseName(path), path }]))
+      return setActiveId(id)
+    }
     let file: FileContents
     try {
       file = await window.api.read(path)
@@ -228,7 +243,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   }, [memory, openFile])
   useEffect(() => {
     if (tabs.length || activeId) {
-      localStorage.setItem(memory, JSON.stringify(tabs.flatMap((t) => (t.kind === 'file' && t.path ? [t.path] : []))))
+      localStorage.setItem(memory, JSON.stringify(tabs.flatMap((t) => (t.kind !== 'data' && t.path ? [t.path] : []))))
     }
   }, [tabs, activeId, memory])
 
@@ -352,7 +367,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       <Sidebar
         project={project}
         tick={tick}
-        current={active?.kind === 'file' ? active.path : null}
+        current={active && active.kind !== 'data' ? active.path : null}
         objects={objects}
         onOpen={(path) => void openFile(path)}
       />
@@ -360,8 +375,9 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
             <div key={t.id} className="tab" data-active={t.id === activeId || undefined}>
-              <button role="tab" aria-selected={t.id === activeId} title={t.kind === 'file' ? (t.path ?? t.name) : t.name} onClick={() => setActiveId(t.id)}>
+              <button role="tab" aria-selected={t.id === activeId} title={t.kind === 'data' ? t.name : (t.path ?? t.name)} onClick={() => setActiveId(t.id)}>
                 {t.kind === 'data' && <TableIcon />}
+                {t.kind === 'image' && <PictureIcon />}
                 {t.name}
               </button>
               <button
@@ -380,6 +396,11 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
               {isR(active.name) && (
                 <button className="text" title="Run line or selection (⌘↩)" onClick={() => command('run')}>Run</button>
               )}
+            </div>
+          )}
+          {active?.kind === 'image' && imageType(active.path) === 'svg+xml' && (
+            <div className="actions">
+              <button className="text" title="Edit this picture's code" onClick={() => void openFile(active.path, true)}>Edit as text</button>
             </div>
           )}
         </div>
@@ -401,6 +422,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
                 onChange={() => changed(t.id)}
                 onOpenFile={(path) => void openFile(path)}
               />
+            ) : t.kind === 'image' ? (
+              <ImagePane key={t.id} path={t.path} name={t.name} active={t.id === activeId} tick={tick} />
             ) : (
               <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} />
             )
