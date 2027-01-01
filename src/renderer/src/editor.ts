@@ -1,16 +1,17 @@
 import {
-  acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap,
-  type Completion, type CompletionContext, type CompletionResult
+  acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewlineAndIndent } from '@codemirror/commands'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { EditorState, type Extension } from '@codemirror/state'
+import { EditorState, Prec, type Extension } from '@codemirror/state'
 import {
   drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers
 } from '@codemirror/view'
 import { formatR, formatRange, RSyntaxError } from '../../r/format'
 import { statementAt } from '../../r/statements'
 import { formatSql, formatSqlRange, SqlSyntaxError } from '../../sql/format'
+import { complete, keepTypedName } from './completion'
+import { placeCard } from './helpCard'
 import { markdownSupport, type MarkdownHost } from './markdown'
 import { rSupport } from './rLanguage'
 import { sqlSupport } from './sqlLanguage'
@@ -41,39 +42,19 @@ const theme = EditorView.theme({
   '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '4px 10px' },
   '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--accent)', color: '#fff' },
   '.cm-completionDetail': { fontStyle: 'normal', opacity: '0.65', marginLeft: '12px' },
+  // The preview hangs outside the list, so the list can't clip what it holds.
+  '.cm-tooltip.cm-tooltip-autocomplete': { overflow: 'visible' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > completion-section': {
+    display: 'block', padding: '6px 10px 2px', border: 'none', opacity: '1',
+    fontFamily: 'var(--ui)', fontSize: '11px', fontWeight: '600', color: 'var(--muted)'
+  },
+  '.cm-tooltip.cm-completionInfo': {
+    width: '380px', maxWidth: 'none', maxHeight: '320px', padding: '0', whiteSpace: 'normal', overflow: 'hidden auto'
+  },
   '.cm-completionMatchedText': { textDecoration: 'none', fontWeight: '600' },
   '.cm-panels': { backgroundColor: 'var(--quiet)', color: 'var(--text)', borderColor: 'var(--line)' },
   '.cm-panel.cm-search': { fontFamily: 'var(--ui)', padding: '8px 12px' }
 })
-
-async function complete(cx: CompletionContext): Promise<CompletionResult | null> {
-  const line = cx.state.doc.lineAt(cx.pos)
-  const before = line.text.slice(0, cx.pos - line.from)
-  const word = /[\p{L}\p{N}._]*$/u.exec(before)![0]
-  const afterMember = /(?:\$|@|::)$/.test(before.slice(0, before.length - word.length))
-  if (!cx.explicit && !afterMember && word.length < 2) return null
-  if (/^[^"']*#/.test(before)) return null
-  const found = await window.api.complete(before, word).catch(() => null)
-  if (!found || cx.aborted) return null
-
-  const options: Completion[] = found.columns.map((label, i) => ({
-    label,
-    apply: /^[\p{L}.][\p{L}\p{N}._]*$/u.test(label) ? label : `\`${label}\``,
-    detail: found.from[i],
-    boost: 1
-  }))
-  // R answers with the whole token, such as "sales$region". Offer the last part.
-  const prefix = found.token.endsWith(word) ? found.token.slice(0, found.token.length - word.length) : ''
-  const seen = new Set(options.map((o) => o.label))
-  for (const item of found.items) {
-    const label = item.startsWith(prefix) ? item.slice(prefix.length) : item
-    if (label.startsWith(word) && !seen.has(label)) {
-      options.push({ label, apply: label.replace(/=$/, ' = ') })
-    }
-  }
-  if (!options.length) return null
-  return { from: cx.pos - word.length, options, validFor: /^[\p{L}\p{N}._]*$/u }
-}
 
 export const isR = (name: string): boolean => /\.r$/i.test(name) || name === '.Rprofile'
 
@@ -98,7 +79,16 @@ export function editorExtensions(language: Language, host: MarkdownHost, onChang
     highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
-    rCode ? [rSupport(), autocompletion({ override: [complete], icons: false })]
+    rCode ? [
+      rSupport(),
+      Prec.highest(keymap.of([{ key: 'Enter', run: keepTypedName }])),
+      autocompletion({
+        override: [complete],
+        icons: false,
+        positionInfo: (view, list, _option, card, space) =>
+          placeCard(list, view.coordsAtPos(view.state.selection.main.head) ?? list, card, space)
+      })
+    ]
       : language === 'sql' ? sqlSupport()
       : language === 'markdown' ? markdownSupport(host)
       : EditorView.lineWrapping,

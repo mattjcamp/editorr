@@ -244,3 +244,21 @@ kbd { font: 12px var(--ui); padding: 1px 5px; border: 1px solid var(--line); bor
 .welcome li button:hover { background: var(--quiet); }
 .primary { padding: 8px 18px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; }
 .primary:hover { background: #0860ca; }
+
+/* The preview next to the suggestions. */
+.help-card {
+  padding: 10px 12px;
+  font: 12px/1.5 var(--ui);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.help-card > * { margin: 0 0 8px; }
+.help-card > :last-child { margin-bottom: 0; }
+.help-card h3 { font-size: 13px; font-weight: 600; }
+.help-card h4 { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.help-card p, .help-card dd { white-space: pre-line; }
+.help-card pre { font: 11.5px/1.5 var(--mono); padding: 6px 8px; background: var(--quiet); border-radius: 6px; white-space: pre-wrap; }
+.help-card code { font: 11.5px var(--mono); }
+.help-card dt { font: 600 11.5px/1.5 var(--mono); }
+.help-card dd { margin: 0 0 6px; }
+.help-card .type { margin-left: 8px; font-weight: 400; color: var(--muted); }

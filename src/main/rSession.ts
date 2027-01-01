@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, type IPty } from 'node-pty'
-import type { Completions, Page, PageRequest, RState, RStatus } from '../shared/types'
+import type { CompletionQuery, Completions, Help, HelpQuery, Page, PageRequest, RState, RStatus } from '../shared/types'
 import { findR, userEnv } from './findR'
 
 const CLEAR_LINE = '\x05\x15' // to the end of the line, then delete back to its start
@@ -201,8 +201,11 @@ export class RSession {
   }
 
   private async ask<T>(what: string, params: Record<string, string> = {}): Promise<T> {
-    const query = new URLSearchParams({ token: this.token, ...params })
-    const response = await fetch(`http://127.0.0.1:${this.port}/custom/editorr/${what}?${query}`)
+    // In the body, because R only accepts addresses up to a certain length.
+    const response = await fetch(`http://127.0.0.1:${this.port}/custom/editorr/${what}`, {
+      method: 'POST',
+      body: new URLSearchParams({ token: this.token, ...params })
+    })
     const body = (await response.json()) as T & { error?: string }
     if (body.error) throw new Error(body.error)
     return body
@@ -237,9 +240,14 @@ export class RSession {
     if (await this.whenIdle()) await this.ask('close', { id })
   }
 
-  async complete(line: string, word: string): Promise<Completions | null> {
+  async complete({ line, word, quoted, call, refs }: CompletionQuery): Promise<Completions | null> {
     // Suggestions that arrive after a long wait are no use, so don't wait.
     if (!this.ready || !this.port) return null
-    return this.ask<Completions>('complete', { line, word })
+    return this.ask('complete', { line, word, quoted: quoted ? '1' : '0', call: call ?? '', refs: refs.join('\n') })
+  }
+
+  async help({ kind, name, of }: HelpQuery): Promise<Help | null> {
+    if (!this.ready || !this.port) return null
+    return this.ask('help', { kind, name, of })
   }
 }
