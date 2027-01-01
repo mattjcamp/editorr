@@ -57,6 +57,12 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 
 Click a picture in the file list to see it in a tab. It updates when the file does, so a plot you save again from R stays current. SVG files also have an **Edit as text** button.
 
+Right-click anything in the file list for **Rename**, **Save As…** and **Delete**.
+
+- Rename edits the name in the list. Enter keeps it and Escape doesn't. Open tabs follow, with their unsaved changes.
+- Save As is for files. If the file is open, its tab goes on under the new name, and your unsaved changes go there instead of into the original. If you save it outside the project, the tab stays on the original.
+- Delete asks first, then moves the file or folder to the Trash.
+
 ### How code is formatted
 
 - Each function in a pipeline goes on its own line. A single step can stay where you put it.

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Api, Command, RState, RStatus } from '../shared/types'
+import type { Api, Command, FileAction, RState, RStatus } from '../shared/types'
 
 const listen = <T>(channel: string) => (fn: (data: T) => void) => {
   const wrapped = (_e: unknown, data: T): void => fn(data)
@@ -18,6 +18,10 @@ const api: Api = {
   image: (path) => ipcRenderer.invoke('image', path),
   save: (path, text, mtime) => ipcRenderer.invoke('save', path, text, mtime),
   mtime: (path) => ipcRenderer.invoke('mtime', path),
+  fileMenu: (path, dir) => ipcRenderer.invoke('file-menu', path, dir),
+  rename: (path, name) => ipcRenderer.invoke('rename', path, name),
+  saveAs: (path, text) => ipcRenderer.invoke('save-as', path, text),
+  trash: (path, unsaved) => ipcRenderer.invoke('trash', path, unsaved),
   confirmDiscard: (name) => ipcRenderer.invoke('confirm-discard', name),
   setUnsaved: (names) => ipcRenderer.send('unsaved', names),
 
@@ -36,6 +40,7 @@ const api: Api = {
   onStatus: listen<RStatus>('r:status'),
   onState: listen<RState>('r:state'),
   onCommand: listen<Command>('command'),
+  onFileAction: listen<{ action: FileAction; path: string }>('file-action'),
   onFilesChanged: listen<void>('files:changed'),
   onSaveAll: (fn) => {
     const wrapped = async (): Promise<void> => {

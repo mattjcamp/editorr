@@ -2,7 +2,7 @@
 // at a dataset. Needs R. Run it with `npm run test:app`.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import electronPath from 'electron'
@@ -230,6 +230,117 @@ try {
   writeFileSync(join(project, 'plots/broken.png'), 'not a picture')
   await page.locator('.files .row', { hasText: 'broken.png' }).click()
   await until('a damaged picture says so', () => page.locator('.picture p', { hasText: "broken.png can't be shown" }).isVisible())
+
+  // Playwright can't click in the system's own menus and dialogs, so stand in for those.
+  const pick = async (name, label) => {
+    await app.evaluate(({ Menu }) => {
+      Menu.prototype.popup = function (options) {
+        globalThis.popped = { menu: this, options }
+      }
+    })
+    await page.locator('.files .row', { hasText: name }).click({ button: 'right' })
+    await until(`right-clicking ${name} opens a menu`, () => app.evaluate(() => !!globalThis.popped))
+    return app.evaluate((_, choice) => {
+      const { menu, options } = globalThis.popped
+      delete globalThis.popped
+      const labels = menu.items.filter((i) => i.type !== 'separator').map((i) => i.label)
+      menu.items.find((i) => i.label === choice).click()
+      options.callback?.()
+      return labels
+    }, label)
+  }
+  const answer = (response) => app.evaluate(({ dialog }, r) => {
+    dialog.showMessageBox = async (_window, options) => {
+      globalThis.asked = options.detail
+      return { response: r }
+    }
+  }, response)
+  const saveTo = (path) => app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: !filePath, filePath: filePath ?? '' })
+  }, path)
+  const activeTab = () => page.locator('.tab[data-active]').innerText()
+  const editor = page.locator('.pane:not([hidden]) .cm-content')
+  const nameInput = page.locator('.name-input')
+  const row = (name) => page.locator('.files .row').filter({ has: page.getByText(name, { exact: true }) })
+
+  mkdirSync(join(project, 'work/deep'), { recursive: true })
+  writeFileSync(join(project, 'work/deep/one.R'), 'one <- 1\n')
+  await row('work').click()
+  await row('deep').click()
+  await row('one.R').click()
+  await until('a file in a folder opens', async () => (await activeTab()).includes('one.R'))
+  await editor.click()
+  await page.keyboard.type('edited ')
+  assert.deepEqual(await pick('one.R', 'Rename'), ['Rename', 'Save As…', 'Delete'])
+  await nameInput.waitFor()
+  assert.equal(await page.evaluate(() => getSelection().toString()), 'one')
+  await shot('rename')
+  await page.keyboard.type('two')
+  await page.keyboard.press('Enter')
+  await until('renaming changes the file and its tab', async () =>
+    existsSync(join(project, 'work/deep/two.R')) && (await activeTab()).includes('two.R') && (await row('two.R').isVisible()))
+  assert.ok(!existsSync(join(project, 'work/deep/one.R')))
+  assert.deepEqual(await pick('work', 'Rename'), ['Rename', 'Delete'])
+  await nameInput.fill('plots')
+  await page.keyboard.press('Enter')
+  await until('a name that is taken is refused', () => page.locator('.toast', { hasText: 'already something called plots' }).isVisible())
+  await nameInput.fill('jobs')
+  await page.keyboard.press('Enter')
+  await until('a renamed folder stays unfolded', async () => (await row('jobs').isVisible()) && (await row('two.R').isVisible()))
+  await command('save')
+  await until('and its open files save to the new place, with their edits', async () =>
+    /edited/.test(readFileSync(join(project, 'jobs/deep/two.R'), 'utf8')))
+  assert.ok(!existsSync(join(project, 'work')))
+  await pick('two.R', 'Rename')
+  await nameInput.fill('never')
+  await page.keyboard.press('Escape')
+  await until('Escape leaves the name alone', async () => (await nameInput.count()) === 0 && (await row('two.R').isVisible()))
+
+  // Another file can take the name that an open one had.
+  mkdirSync(join(project, 'work/deep'), { recursive: true })
+  writeFileSync(join(project, 'work/deep/one.R'), 'another <- 1\n')
+  await row('work').click()
+  await until('the new folder unfolds', () => row('deep').nth(1).isVisible())
+  await row('deep').nth(1).click()
+  await row('one.R').click()
+  await until('a new file under an old name opens as itself', async () => (await editor.innerText()).startsWith('another'))
+
+  const before = readFileSync(join(project, 'jobs/deep/two.R'), 'utf8')
+  await page.locator('.tab', { hasText: 'two.R' }).locator('[role=tab]').click()
+  await editor.click()
+  await page.keyboard.type('unsaved ')
+  await saveTo(null)
+  await pick('two.R', 'Save As…')
+  await saveTo(join(dir, 'outside.R'))
+  await pick('two.R', 'Save As…')
+  await until('Save As can go outside the project', async () => existsSync(join(dir, 'outside.R')))
+  assert.match(await activeTab(), /two\.R/)
+  assert.equal(await page.locator('.tab[data-active] .close.dirty').count(), 1)
+  await saveTo(join(project, 'three.R'))
+  await pick('two.R', 'Save As…')
+  await until('Save As moves the tab to the new file', async () =>
+    (await activeTab()).includes('three.R') && !(await page.locator('.tab[data-active] .close.dirty').count()) && (await row('three.R').isVisible()))
+  assert.match(readFileSync(join(project, 'three.R'), 'utf8'), /unsaved/)
+  assert.equal(readFileSync(join(project, 'jobs/deep/two.R'), 'utf8'), before)
+  await saveTo(join(project, 'copy.png'))
+  await pick('totals.png', 'Save As…')
+  await until('Save As copies a file that is not text', () => row('copy.png').isVisible())
+  assert.deepEqual(readFileSync(join(project, 'copy.png')), readFileSync(join(project, 'plots/totals.png')))
+
+  await editor.click()
+  await page.keyboard.type('more')
+  await until('the copy has unsaved changes', () => page.locator('.tab[data-active] .close.dirty').isVisible())
+  await answer(1)
+  await pick('three.R', 'Delete')
+  await until('Delete warns about unsaved changes', async () => /Trash.*Unsaved changes will be lost: three\.R/s.test(await app.evaluate(() => globalThis.asked ?? '')))
+  assert.ok(existsSync(join(project, 'three.R')))
+  await answer(0)
+  await pick('three.R', 'Delete')
+  await until('Delete removes the file and its tab', async () =>
+    !existsSync(join(project, 'three.R')) && !(await page.locator('.tab', { hasText: 'three.R' }).count()) && !(await row('three.R').count()))
+  await pick('work', 'Delete')
+  await until('deleting a folder closes the files in it', async () =>
+    !existsSync(join(project, 'work')) && !(await page.locator('.tab', { hasText: 'one.R' }).count()) && !(await row('work').count()))
 
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
