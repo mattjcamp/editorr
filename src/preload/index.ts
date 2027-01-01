@@ -34,7 +34,8 @@ const api: Api = {
   viewObject: (name) => ipcRenderer.invoke('r:view', name),
   page: (request) => ipcRenderer.invoke('r:page', request),
   closeView: (id) => ipcRenderer.send('r:close-view', id),
-  complete: (line, word) => ipcRenderer.invoke('r:complete', line, word),
+  complete: (query) => ipcRenderer.invoke('r:complete', query),
+  help: (query) => ipcRenderer.invoke('r:help', query),
 
   onOutput: listen<string>('r:output'),
   onStatus: listen<RStatus>('r:status'),

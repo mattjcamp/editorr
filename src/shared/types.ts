@@ -61,11 +61,49 @@ export interface Page {
   cells: (string | null)[][]
 }
 
-export interface Completions {
-  token: string
+export interface CompletionQuery {
+  /** The line up to the cursor. */
+  line: string
+  /** The part of it to complete. */
+  word: string
+  quoted: boolean
+  call: string | null
+  refs: string[]
+}
+
+export interface CompletionGroup {
+  /** "other" has no preview: files, installed packages, words like "function". */
+  kind: 'arguments' | 'columns' | 'objects' | 'package' | 'other'
+  /** The function for arguments, the package for a package. */
+  name: string
   items: string[]
-  columns: string[]
+  /** For columns, the dataset each one is in. */
   from: string[]
+}
+
+export interface Completions {
+  /** In the order to show them. */
+  groups: CompletionGroup[]
+}
+
+export interface HelpQuery {
+  kind: CompletionGroup['kind']
+  name: string
+  /** The group's name, or for a column its dataset. */
+  of: string
+}
+
+/** What R knows about a name. Text has `code` in backticks. */
+export interface Help {
+  title: string
+  /** A few words on what it is, such as "1,200 × 3". */
+  detail: string
+  description: string
+  /** null if it isn't a function. */
+  params: { name: string; value: string | null; text: string }[] | null
+  columns: { name: string; type: string; text: string }[]
+  value: string
+  details: string
 }
 
 export type RStatus =
@@ -125,7 +163,8 @@ export interface Api {
   viewObject(name: string): Promise<void>
   page(request: PageRequest): Promise<Page>
   closeView(id: string): void
-  complete(line: string, word: string): Promise<Completions | null>
+  complete(query: CompletionQuery): Promise<Completions | null>
+  help(query: HelpQuery): Promise<Help | null>
 
   onOutput(fn: (data: string) => void): () => void
   onStatus(fn: (status: RStatus) => void): () => void

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron'
-import type { FileAction, PageRequest, Project, SavedAs, SaveResult } from '../shared/types'
+import type { CompletionQuery, FileAction, HelpQuery, PageRequest, Project, SavedAs, SaveResult } from '../shared/types'
 import * as files from './files'
 import { buildMenu } from './menu'
 import { RSession } from './rSession'
@@ -262,7 +262,8 @@ handle('r:restart', async (ws) => {
 })
 handle('r:view', (ws, name: string) => ws.r?.view(name))
 handle('r:page', (ws, request: PageRequest) => ws.r?.page(request))
-handle('r:complete', (ws, line: string, word: string) => ws.r?.complete(line, word) ?? null)
+handle('r:complete', (ws, query: CompletionQuery) => ws.r?.complete(query) ?? null)
+handle('r:help', (ws, query: HelpQuery) => ws.r?.help(query) ?? null)
 
 ipcMain.on('unsaved', (e, names: string[]) => {
   const ws = workspaces.get(e.sender.id)

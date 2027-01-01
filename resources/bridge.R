@@ -1,6 +1,7 @@
 # Loaded by editorr when it starts R. It runs your own .Rprofile as usual, then
-# lets the app ask this R session three things: what is in the environment, what
-# is in a dataset, and how to complete a name. It uses base R only.
+# lets the app ask this R session four things: what is in the environment, what
+# is in a dataset, how to complete a name, and what the help says about it. It
+# uses base R only.
 #
 # The questions arrive through R's built-in help server, because that can answer
 # while R waits at the prompt. Every request must carry a token that only the app
@@ -59,10 +60,10 @@ local({
   }
   is_table <- function(x) is.data.frame(x) || (is.matrix(x) && is.atomic(x))
 
-  describe <- function(name) {
+  describe <- function(name, env = globalenv()) {
     # Looking at a lazy or active binding would run its code, so don't.
-    if (bindingIsActive(as.name(name), globalenv())) return(c("other", "active binding"))
-    x <- get(name, envir = globalenv(), inherits = FALSE)
+    if (bindingIsActive(as.name(name), env)) return(c("other", "active binding"))
+    x <- get(name, envir = env, inherits = FALSE)
     if (is_table(x)) {
       return(c("table", paste(format(nrow(x), big.mark = ","), "\u00d7", ncol(x))))
     }
@@ -258,42 +259,318 @@ local({
     )
   }
 
-  complete_json <- function(line, word) {
-    # The same engine that Tab uses in the R console.
-    u <- asNamespace("utils")
-    found <- tryCatch({
-      u$.assignLinebuffer(line)
-      u$.assignEnd(nchar(line))
-      token <- u$.guessTokenFromLine()
-      u$.completeToken()
-      list(token = token, items = u$.retrieveCompletions())
-    }, error = function(e) list(token = "", items = character()))
-    items <- utils::head(unique(found$items[nzchar(found$items)]), 200L)
+  contains <- function(names, word) names[grepl(tolower(word), tolower(names), fixed = TRUE)]
+  syntactic <- function(names) names[make.names(names) == names]
 
-    # Columns of the datasets in memory, since that is what pipelines talk about.
-    columns <- character()
-    from <- character()
-    if (nzchar(word) && identical(found$token, word)) {
-      for (name in ls(globalenv())) {
-        if (bindingIsActive(as.name(name), globalenv())) next
-        x <- get(name, envir = globalenv(), inherits = FALSE)
-        if (!is.data.frame(x)) next
-        hit <- names(x)[startsWith(tolower(names(x)), tolower(word))]
-        hit <- utils::head(setdiff(hit, columns), 50L)
-        columns <- c(columns, hit)
-        from <- c(from, rep(name, length(hit)))
-      }
-    }
+  group_json <- function(kind, name, items, from = character()) {
+    if (!length(items)) return(NULL)
     json_object(
-      token = json_string(found$token)
+      kind = json_string(kind)
+      , name = json_string(name)
       , items = json_array(json_string(items))
-      , columns = json_array(json_string(columns))
       , from = json_array(json_string(from))
     )
   }
 
+  # The same engine that Tab uses in the R console.
+  console_items <- function(line) {
+    u <- asNamespace("utils")
+    tryCatch({
+      u$.assignLinebuffer(line)
+      u$.assignEnd(nchar(line))
+      token <- u$.guessTokenFromLine()
+      u$.completeToken()
+      items <- unique(u$.retrieveCompletions())
+      list(token = token, items = items[nzchar(items)])
+    }, error = function(e) list(token = "", items = character()))
+  }
+
+  # The function that code calls `call`, which can be "filter" or "dplyr::filter".
+  # Never loads a package, because that runs its code.
+  find_function <- function(call) {
+    parts <- strsplit(call, "::", fixed = TRUE)[[1L]]
+    if (length(parts) < 2L) return(get0(call, envir = globalenv(), mode = "function"))
+    if (!isNamespaceLoaded(parts[1L])) return(NULL)
+    tryCatch(getExportedValue(parts[1L], parts[2L]), error = function(e) NULL)
+  }
+
+  argument_names <- function(call) {
+    f <- find_function(call)
+    if (is.null(f)) return(character())
+    found <- names(formals(args(f)))
+    # Methods can have more arguments. For library(), R knows the packages.
+    name <- sub("^.*::", "", call)
+    if (identical(f, get0(name, envir = globalenv(), mode = "function"))) {
+      more <- tryCatch(
+        suppressWarnings(asNamespace("utils")$functionArgs(name, "", add.args = NULL))
+        , error = function(e) character()
+      )
+      found <- c(found, more)
+    }
+    setdiff(unique(found), "...")
+  }
+
+  # What is attached, with the package the code referred to last at the front.
+  # R's own packages come after the others, since nearly every line uses them.
+  attached <- function(refs) {
+    places <- search()
+    places <- places[!grepl("^(\\.GlobalEnv|Autoloads|devtools_shims|tools:.*)$", places)]
+    own <- paste0("package:", c("stats", "graphics", "grDevices", "utils", "datasets", "methods", "base"))
+    envs <- lapply(places, as.environment)
+    place_of <- function(ref) {
+      if (endsWith(ref, "::")) return(match(paste0("package:", sub("::$", "", ref)), places))
+      if (exists(ref, envir = globalenv(), inherits = FALSE)) return(NA_integer_)
+      for (i in seq_along(envs)) if (exists(ref, envir = envs[[i]], inherits = FALSE)) return(i)
+      NA_integer_
+    }
+    used <- vapply(refs, place_of, 1L, USE.NAMES = FALSE)
+    named <- used[endsWith(refs, "::")]
+    late <- places %in% own & !seq_along(places) %in% named
+    places[order(late, match(seq_along(places), used))]
+  }
+
+  complete_json <- function(q) {
+    word <- q$word
+    groups <- list()
+    add <- function(...) groups[[length(groups) + 1L]] <<- group_json(...)
+
+    before <- substr(q$line, 1L, nchar(q$line) - nchar(word))
+    member <- grepl("(\\$|@|::)$", before)
+    if (q$quoted == "1" || member) {
+      # Ask for everything after "sales$", to match any part of a name.
+      found <- console_items(if (q$quoted == "1") q$line else before)
+      token <- found$token
+      if (q$quoted == "1" && endsWith(token, word)) token <- substr(token, 1L, nchar(token) - nchar(word))
+      starts <- startsWith(found$items, token)
+      found$items[starts] <- substring(found$items[starts], nchar(token) + 1L)
+      items <- contains(found$items, word)
+      of <- sub("(\\$|@|:::?)$", "", token)
+      if (q$quoted == "1") add("other", "Files", items)
+      else if (endsWith(before, "::")) add("package", of, items)
+      else if (is.data.frame(get0(of, envir = globalenv(), inherits = FALSE))) add("columns", "", items, rep(of, length(items)))
+      else add("other", of, items)
+      return(json_object(groups = json_array(unlist(groups))))
+    }
+
+    if (q$call %in% c("library", "require", "requireNamespace", "loadNamespace")) {
+      installed <- basename(dirname(Sys.glob(file.path(.libPaths(), "*", "DESCRIPTION"))))
+      add("other", "Packages", contains(sort(unique(installed)), word))
+      return(json_object(groups = json_array(unlist(groups))))
+    }
+    if (nzchar(q$call)) add("arguments", q$call, contains(argument_names(q$call), word))
+
+    # Columns of the datasets in memory, since that is what pipelines talk about.
+    if (nzchar(word)) {
+      columns <- character()
+      from <- character()
+      for (name in ls(globalenv())) {
+        if (bindingIsActive(as.name(name), globalenv())) next
+        x <- get(name, envir = globalenv(), inherits = FALSE)
+        if (!is.data.frame(x)) next
+        hit <- setdiff(contains(names(x), word), c(columns, NA, ""))
+        columns <- c(columns, hit)
+        from <- c(from, rep(name, length(hit)))
+      }
+      add("columns", "", columns, from)
+    }
+
+    hidden <- startsWith(word, ".")
+    objects <- ls(globalenv(), all.names = hidden)
+    add("objects", "", contains(objects, word))
+    seen <- objects
+    places <- search()
+    refs <- strsplit(q$refs, "\n", fixed = TRUE)[[1L]]
+    shown <- attached(refs)
+    for (place in shown) {
+      items <- contains(ls(place, all.names = hidden), word)
+      # Leave out what another package hides, because the name wouldn't mean this one.
+      earlier <- places[seq_len(match(place, places) - 1L)]
+      for (other in earlier) {
+        if (length(items)) items <- items[!vapply(items, exists, NA, envir = as.environment(other), inherits = FALSE)]
+      }
+      # Methods such as as.list.data.frame are not for calling, so they need their first letters.
+      if (place == "package:base") {
+        methods <- paste(.S3_methods_table[, 1L], .S3_methods_table[, 2L], sep = ".")
+        items <- items[!items %in% methods | (nzchar(word) & startsWith(items, word))]
+      }
+      add("package", sub("^package:", "", place), syntactic(items))
+    }
+
+    # Words like "function", and packages to follow with "::".
+    if (nzchar(word)) {
+      rest <- console_items(q$line)$items
+      reserved <- c("if", "else", "repeat", "while", "function", "for", "next", "break", "TRUE", "FALSE", "NULL", "Inf", "NaN", "NA")
+      add("other", "R", c(rest[endsWith(rest, "::")], reserved[startsWith(reserved, word)]))
+    }
+    json_object(groups = json_array(unlist(groups)))
+  }
+
+  # --- Help -------------------------------------------------------------------
+  rd_tag <- function(x) {
+    tag <- attr(x, "Rd_tag")
+    if (is.null(tag)) "" else tag
+  }
+
+  # Help text as plain text: `code` in backticks, "\r" where a line must end.
+  rd_raw <- function(x) {
+    tag <- rd_tag(x)
+    if (is.character(x)) return(if (tag == "COMMENT") "" else paste(x, collapse = ""))
+    inner <- function(y = x) paste(vapply(y, rd_raw, "", USE.NAMES = FALSE), collapse = "")
+    switch(
+      tag
+      , "\\code" = , "\\verb" = , "\\kbd" = , "\\command" = , "\\option" = paste0("`", gsub("`", "", inner(), fixed = TRUE), "`")
+      , "\\preformatted" = paste0("\r", gsub("\n", "\r", inner(), fixed = TRUE), "\r")
+      , "\\dots" = , "\\ldots" = "..."
+      , "\\R" = "R"
+      , "\\cr" = "\r"
+      , "\\tab" = "  "
+      , "\\dQuote" = paste0("\u201c", inner(), "\u201d")
+      , "\\sQuote" = paste0("\u2018", inner(), "\u2019")
+      , "\\Sexpr" = , "\\figure" = , "\\out" = , "USERMACRO" = , "\\newcommand" = , "\\renewcommand" = ""
+      , "\\href" = , "\\tabular" = inner(x[[2L]])
+      , "\\eqn" = , "\\deqn" = inner(x[[length(x)]])
+      , "\\if" = if (grepl("text", inner(x[[1L]]))) inner(x[[2L]]) else ""
+      , "\\ifelse" = if (grepl("text", inner(x[[1L]]))) inner(x[[2L]]) else inner(x[[3L]])
+      , "\\item" = if (length(x) == 2L) paste0("\r\u2022 ", inner(x[[1L]]), ": ", inner(x[[2L]])) else "\r\u2022 "
+      , "\\itemize" = , "\\enumerate" = , "\\describe" = paste0(inner(), "\r")
+      , "\\section" = , "\\subsection" = paste0("\r\r", inner(x[[1L]]), "\r", inner(x[[2L]]))
+      , inner()
+    )
+  }
+  rd_text <- function(x) {
+    text <- gsub("\n[ \t]*\n\\s*", "\r\r", rd_raw(x))
+    text <- gsub("[ \t\n]+", " ", text)
+    text <- gsub(" *\r *", "\r", text)
+    trimws(gsub("\r", "\n", gsub("\r{3,}", "\r\r", text)))
+  }
+
+  read_rd <- function(name, package) {
+    # A package loaded from its source folder has no built help, only man/.
+    path <- tryCatch(getNamespaceInfo(package, "path"), error = function(e) "")
+    pages <- list.files(file.path(path, "man"), "\\.[Rr]d$", full.names = TRUE)
+    for (page in pages) {
+      alias <- paste0("\\alias{", gsub("%", "\\%", name, fixed = TRUE), "}")
+      if (any(grepl(alias, readLines(page, warn = FALSE), fixed = TRUE))) return(tools::parse_Rd(page))
+    }
+    found <- as.character(do.call(utils::help, list(name, package)))
+    if (length(found)) asNamespace("utils")$.getHelpFile(found[1L])
+  }
+
+  # The help page for `name`, as a list of its sections.
+  help_page <- function(name, packages) {
+    for (package in unique(packages[nzchar(packages)])) {
+      rd <- tryCatch(suppressWarnings(read_rd(name, package)), error = function(e) NULL)
+      if (is.null(rd)) next
+      tags <- vapply(rd, rd_tag, "")
+      section <- function(tag) if (tag %in% tags) rd_text(rd[[match(tag, tags)]]) else ""
+      # Packages that pass on a function from elsewhere have an empty page for it.
+      if (section("\\name") == "reexports") next
+      arguments <- character()
+      if ("\\arguments" %in% tags) {
+        for (item in rd[[match("\\arguments", tags)]]) {
+          if (rd_tag(item) != "\\item" || length(item) != 2L) next
+          named <- trimws(strsplit(gsub("`", "", rd_text(item[[1L]])), ",", fixed = TRUE)[[1L]])
+          arguments[named] <- rd_text(item[[2L]])
+        }
+      }
+      return(list(
+        title = section("\\title")
+        , description = section("\\description")
+        , value = section("\\value")
+        , details = section("\\details")
+        , format = section("\\format")
+        , arguments = arguments
+      ))
+    }
+    list(title = "", description = "", value = "", details = "", format = "", arguments = character())
+  }
+
+  shorten <- function(text, size) if (nchar(text) > size) paste0(substr(text, 1L, size - 1L), "\u2026") else text
+
+  params_json <- function(f, documented) {
+    formal <- as.list(formals(args(f)))
+    json_array(vapply(names(formal), function(name) {
+      # An argument without a default holds R's empty name, which can't be put in a variable.
+      none <- identical(formal[[name]], quote(expr = ))
+      json_object(
+        name = json_string(name)
+        , value = if (none) "null" else json_string(shorten(paste(trimws(deparse(formal[[name]])), collapse = " "), 80L))
+        , text = json_string(if (name %in% names(documented)) documented[[name]] else "")
+      )
+    }, ""))
+  }
+
+  columns_json <- function(x) {
+    if (!is.data.frame(x)) return("[]")
+    some <- utils::head(seq_along(x), 30L)
+    json_array(vapply(some, function(j) column_json(names(x)[j], .subset2(x, j)), ""))
+  }
+  column_json <- function(name, x) {
+    first <- if (length(dim(x))) x[0L, , drop = FALSE] else utils::head(x, 4L)
+    label <- attr(x, "label", exact = TRUE)
+    text <- if (is.character(label) && length(label) == 1L) label else {
+      cells <- cell_text(first, if (is.double(first) && !is.object(first)) decimals_for(first) else 0L)
+      cells[is.na(cells)] <- "NA"
+      shorten(paste(cells, collapse = ", "), 60L)
+    }
+    json_object(name = json_string(name), type = json_string(type_of(x)), text = json_string(text))
+  }
+
+  # Bytes that R would read from disk to look at a package's object, if it can tell.
+  stored_size <- function(name, env) {
+    promise <- tryCatch(eval(call("substitute", as.name(name), env)), error = function(e) NULL)
+    if (is.call(promise) && identical(promise[[1L]], quote(lazyLoadDBfetch)) && is.numeric(promise[[2L]])) promise[[2L]][2L] else 0
+  }
+
+  help_json <- function(kind, name, of) {
+    title <- detail <- description <- value <- details <- ""
+    params <- "null"
+    columns <- "[]"
+    home <- function(f) {
+      env <- environment(f)
+      if (is.null(env)) "base" else if (isNamespace(topenv(env))) getNamespaceName(topenv(env))[[1L]] else ""
+    }
+    if (kind == "arguments") {
+      f <- find_function(of)
+      plain <- sub("^.*::", "", of)
+      page <- help_page(plain, c(home(f), if (plain != of) sub("::.*$", "", of)))
+      description <- if (name %in% names(page$arguments)) page$arguments[[name]] else ""
+      params <- params_json(f, character())
+    } else if (kind == "columns") {
+      x <- get(of, envir = globalenv(), inherits = FALSE)
+      detail <- paste("in", of)
+      columns <- json_array(column_json(name, x[[name]]))
+    } else {
+      env <- if (kind == "objects") globalenv()
+        else if (paste0("package:", of) %in% search()) as.environment(paste0("package:", of))
+        else asNamespace(of)
+      package <- if (kind == "package") of else ""
+      # Reading a big dataset takes seconds, and R can't do anything else meanwhile.
+      large <- kind == "package" && stored_size(name, env) > 5e5
+      what <- if (large) c("other", "Large dataset, so its columns are not read here")
+        else tryCatch(describe(name, env), error = function(e) c("other", ""))
+      x <- if (!large && what[2L] != "active binding") get0(name, envir = env, inherits = FALSE)
+      page <- if (is.function(x)) help_page(name, c(home(x), package)) else help_page(name, package)
+      title <- page$title
+      description <- page$description
+      value <- page$value
+      details <- if (large && nzchar(page$format)) page$format else page$details
+      if (is.function(x)) params <- params_json(x, page$arguments) else detail <- what[2L]
+      columns <- columns_json(x)
+    }
+    json_object(
+      title = json_string(title)
+      , detail = json_string(detail)
+      , description = json_string(description)
+      , params = params
+      , columns = columns
+      , value = json_string(value)
+      , details = json_string(details)
+    )
+  }
+
   handler <- function(path, query, body, headers) {
-    q <- if (is.null(query)) list() else as.list(query)
+    q <- if (is.null(body)) list() else as.list(body)
     if (!nzchar(token) || !identical(q$token, token)) {
       return(list(payload = "no", "content-type" = "text/plain", "status code" = 403L))
     }
@@ -310,7 +587,8 @@ local({
           if (exists(q$id, envir = views, inherits = FALSE)) rm(list = q$id, envir = views)
           "{}"
         }
-        , complete = complete_json(q$line, q$word)
+        , complete = complete_json(q)
+        , help = help_json(q$kind, q$name, q$of)
         , stop("unknown request")
       )
       , error = function(e) json_object(error = json_string(conditionMessage(e)))

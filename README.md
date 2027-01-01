@@ -55,6 +55,13 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
+Suggestions appear as you type R, and Tab or Enter inserts one.
+
+- They match anywhere in a name, so `data` finds `data_schools` and `this_is_a_dataset`.
+- They are grouped: arguments, columns, your own objects, then each loaded package. The package your code used last, counting up from the cursor, comes first. The ones that come with R (base, stats and so on) go at the end, unless you name one, as in `stats::`.
+- The help for the selected one shows next to it: how to call it, what each argument means, and the rest of its help page. For a dataset you see its columns, except for a big one inside a package, because reading it would hold up R. This works for any installed package, and for one loaded from its source folder.
+- After a name typed in full, Enter starts a new line.
+
 Click a picture in the file list to see it in a tab. It updates when the file does, so a plot you save again from R stays current. SVG files also have an **Edit as text** button.
 
 Right-click anything in the file list for **Rename**, **Save As…** and **Delete**.
@@ -109,6 +116,6 @@ A Markdown file looks finished while you write it. The line with the cursor show
 | `src/sql` | The same for SQL |
 | `src/main` | The app itself: windows, files, and the R process |
 | `src/renderer` | What you see |
-| `resources/bridge.R` | Loaded into R so the app can read the environment and datasets |
+| `resources/bridge.R` | Loaded into R so the app can read the environment, datasets and help |
 
 `npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R.
