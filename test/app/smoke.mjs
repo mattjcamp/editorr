@@ -158,6 +158,7 @@ try {
   await until('arguments are known over several lines', async () => (await groups())[0] === 'Arguments of sd()')
   await until('and explained', async () => /missing values be removed/.test(await help.innerText()))
   await shot('completion')
+  await page.waitForTimeout(150)
   await page.keyboard.press('Enter')
   await until('an argument is inserted ready for its value', async () => (await page.locator('.cm-content').innerText()).includes(', na.rm = '))
   await page.keyboard.type('TRUE')
