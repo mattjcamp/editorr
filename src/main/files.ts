@@ -1,5 +1,5 @@
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join, relative, isAbsolute } from 'node:path'
+import { copyFile, lstat, readdir, readFile, rename as move, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, isAbsolute } from 'node:path'
 import { imageType } from '../shared/images'
 import type { FileContents, FileEntry } from '../shared/types'
 
@@ -58,4 +58,26 @@ export async function mtime(path: string): Promise<number | null> {
 export async function write(path: string, text: string): Promise<FileContents> {
   await writeFile(path, text)
   return { path, text, mtime: (await stat(path)).mtimeMs }
+}
+
+/** Also true for `Plot.R` and `plot.R` on a Mac, where those are one file. */
+async function same(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([a, b].map((p) => lstat(p).catch(() => null)))
+  return !!x && !!y && x.dev === y.dev && x.ino === y.ino
+}
+
+export async function rename(path: string, name: string): Promise<string> {
+  if (!name || name === '.' || name === '..' || name.includes('/')) throw new Error(`"${name}" can't be used as a name`)
+  const target = join(dirname(path), name)
+  const taken = await lstat(target).then(() => true, () => false)
+  if (taken && !(await same(path, target))) throw new Error(`There is already something called ${name} here`)
+  await move(path, target)
+  return target
+}
+
+/** Writes `text` to `target`, or copies the file as it is when `text` is null. */
+export async function saveAs(path: string, target: string, text: string | null): Promise<number> {
+  if (text !== null) await writeFile(target, text)
+  else if (!(await same(path, target))) await copyFile(path, target)
+  return (await stat(target)).mtimeMs
 }

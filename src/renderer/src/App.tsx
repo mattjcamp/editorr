@@ -3,13 +3,14 @@ import type { EditorView } from '@codemirror/view'
 import type { Terminal } from '@xterm/xterm'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { imageType } from '../../shared/images'
-import type { Command, DataSet, FileContents, Project, RObject, RStatus } from '../../shared/types'
+import type { Command, DataSet, FileAction, FileContents, Project, RObject, RStatus } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
 import { canFormat, format, insert, isR, languageOf, takeCodeToRun } from './editor'
 import { FilePane } from './FilePane'
 import { CloseIcon, PictureIcon, TableIcon } from './icons'
 import { ImagePane } from './ImagePane'
+import { baseName, isWithin, movedPath } from './paths'
 import { Sidebar } from './Sidebar'
 
 interface FileTab {
@@ -42,7 +43,8 @@ interface OpenFile {
   crlf: boolean
 }
 
-const baseName = (path: string): string => path.split('/').pop()!
+const reason = (e: unknown): string => (e as Error).message.replace(/^Error invoking.*?Error: /, '')
+const textOf = (doc: Text, file: OpenFile): string => (file.crlf ? doc.toString().replace(/\n/g, '\r\n') : doc.toString())
 const inConsole = (): boolean => !!document.activeElement?.closest('.console-text')
 let untitled = 0
 
@@ -88,6 +90,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const [version, setVersion] = useState('')
   const [status, setStatus] = useState<RStatus>({ state: 'starting' })
   const [tick, setTick] = useState(0)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [consoleHeight, setConsoleHeight] = useState(() => Number(localStorage.getItem('console-height')) || 280)
   const files = useRef(new Map<string, OpenFile>())
@@ -112,7 +115,9 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
     const already = ref.current.tabs.find((t) => t.kind === (picture ? 'image' : 'file') && 'path' in t && t.path === path)
     if (already) return setActiveId(already.id)
     // An SVG can be open as a picture and as text at once, so they need their own ids.
-    const id = picture ? `image:${path}` : path
+    let id = picture ? `image:${path}` : path
+    // A renamed file keeps its id, so another file can now have the path it came from.
+    while (ref.current.tabs.some((t) => t.id === id)) id += '+'
     if (picture) {
       setTabs((all) => (all.some((t) => t.id === id) ? all : [...all, { kind: 'image', id, name: baseName(path), path }]))
       return setActiveId(id)
@@ -121,16 +126,16 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
     try {
       file = await window.api.read(path)
     } catch (e) {
-      return setMessage(`${baseName(path)}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`)
+      return setMessage(`${baseName(path)}: ${reason(e)}`)
     }
     const crlf = file.text.includes('\r\n')
-    if (!files.current.has(path)) files.current.set(path, { view: null, saved: null, mtime: file.mtime, crlf })
+    if (!files.current.has(id)) files.current.set(id, { view: null, saved: null, mtime: file.mtime, crlf })
     setTabs((all) =>
-      all.some((t) => t.id === path)
+      all.some((t) => t.id === id)
         ? all
-        : [...all, { kind: 'file', id: path, name: baseName(path), path, text: file.text, dirty: false }]
+        : [...all, { kind: 'file', id, name: baseName(path), path, text: file.text, dirty: false }]
     )
-    setActiveId(path)
+    setActiveId(id)
   }, [])
 
   const newFile = useCallback(() => {
@@ -146,9 +151,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       const file = files.current.get(id)
       if (tab?.kind !== 'file' || !file?.view) return false
       const doc = file.view.state.doc
-      const text = file.crlf ? doc.toString().replace(/\n/g, '\r\n') : doc.toString()
       try {
-        const result = await window.api.save(tab.path, text, file.mtime)
+        const result = await window.api.save(tab.path, textOf(doc, file), file.mtime)
         if (!result.saved) return false
         file.saved = doc
         file.mtime = result.file.mtime
@@ -157,12 +161,23 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         patch(id, { path, name: baseName(path), dirty: !file.view.state.doc.eq(doc) })
         return true
       } catch (e) {
-        setMessage(`Couldn't save ${tab.name}: ${(e as Error).message.replace(/^Error invoking.*?Error: /, '')}`)
+        setMessage(`Couldn't save ${tab.name}: ${reason(e)}`)
         return false
       }
     },
     [patch]
   )
+
+  const dropTabs = useCallback((gone: (t: Tab) => boolean) => {
+    const all = ref.current.tabs
+    const at = all.findIndex((t) => t.id === ref.current.activeId)
+    if (at >= 0 && gone(all[at])) {
+      const next = all.slice(at + 1).find((t) => !gone(t)) ?? all.slice(0, at).findLast((t) => !gone(t))
+      setActiveId(next?.id ?? null)
+    }
+    setTabs((now) => now.filter((t) => !gone(t)))
+    for (const t of all) if (gone(t)) files.current.delete(t.id)
+  }, [])
 
   const closeTab = useCallback(
     async (id: string): Promise<void> => {
@@ -173,14 +188,9 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         if (choice === 'cancel' || (choice === 'save' && !(await save(id)))) return
       }
       if (tab.kind === 'data') window.api.closeView(tab.data.id)
-      const all = ref.current.tabs
-      const at = all.findIndex((t) => t.id === id)
-      const left = all.filter((t) => t.id !== id)
-      setTabs((now) => now.filter((t) => t.id !== id))
-      if (ref.current.activeId === id) setActiveId(left[Math.min(at, left.length - 1)]?.id ?? null)
-      files.current.delete(id)
+      dropTabs((t) => t.id === id)
     },
-    [save]
+    [save, dropTabs]
   )
 
   /** Pick up edits made by git or another program, unless there are unsaved ones here. */
@@ -212,6 +222,70 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       off()
     }
   }, [refreshFiles])
+
+  // --- Right-clicking in the file list -----------------------------------------
+  const rename = async (path: string, name: string): Promise<string | null> => {
+    try {
+      const to = await window.api.rename(path, name)
+      // Open files follow along, with their unsaved changes.
+      setTabs((all) =>
+        all.map((t) => {
+          if (t.kind === 'data' || !t.path || !isWithin(t.path, path)) return t
+          const now = movedPath(t.path, path, to)
+          return { ...t, path: now, name: baseName(now) }
+        })
+      )
+      setTick((n) => n + 1)
+      return to
+    } catch (e) {
+      setMessage(`Couldn't rename ${baseName(path)}: ${reason(e)}`)
+      return null
+    }
+  }
+
+  const saveAs = useCallback(
+    async (path: string): Promise<void> => {
+      const tab = ref.current.tabs.find((t) => t.kind === 'file' && t.path === path)
+      const file = tab && files.current.get(tab.id)
+      const doc = file?.view?.state.doc
+      try {
+        const copy = await window.api.saveAs(path, file && doc ? textOf(doc, file) : null)
+        if (!copy) return
+        // As usual with Save As, an open file goes on under its new name. It can't
+        // if that one is open too, or is outside the project.
+        const taken = ref.current.tabs.some((t) => t.kind === 'file' && t.path === copy.path && t.id !== tab?.id)
+        if (tab && file && doc && copy.inProject && !taken) {
+          file.saved = doc
+          file.mtime = copy.mtime
+          patch(tab.id, { path: copy.path, name: baseName(copy.path), dirty: !!file.view && !file.view.state.doc.eq(doc) })
+        }
+        void refreshFiles()
+      } catch (e) {
+        setMessage(`Couldn't save a copy of ${baseName(path)}: ${reason(e)}`)
+      }
+    },
+    [patch, refreshFiles]
+  )
+
+  const trash = useCallback(
+    async (path: string): Promise<void> => {
+      const affected = (t: Tab): boolean => t.kind !== 'data' && !!t.path && isWithin(t.path, path)
+      const unsaved = ref.current.tabs.flatMap((t) => (t.kind === 'file' && t.dirty && affected(t) ? [t.name] : []))
+      try {
+        if (!(await window.api.trash(path, unsaved))) return
+        dropTabs(affected)
+        setTick((n) => n + 1)
+      } catch (e) {
+        setMessage(`Couldn't delete ${baseName(path)}: ${reason(e)}`)
+      }
+    },
+    [dropTabs]
+  )
+
+  useEffect(() => {
+    const actions: Record<FileAction, (path: string) => unknown> = { rename: setRenaming, 'save-as': saveAs, delete: trash }
+    return window.api.onFileAction(({ action, path }) => void actions[action](path))
+  }, [saveAs, trash])
 
   useEffect(() => {
     window.api.setUnsaved(tabs.flatMap((t) => (t.kind === 'file' && t.dirty ? [t.name] : [])))
@@ -369,7 +443,10 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         tick={tick}
         current={active && active.kind !== 'data' ? active.path : null}
         objects={objects}
+        renaming={renaming}
         onOpen={(path) => void openFile(path)}
+        onRename={rename}
+        onRenameEnd={() => setRenaming(null)}
       />
       <main className="main">
         <div className="tabs" role="tablist">

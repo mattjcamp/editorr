@@ -82,6 +82,16 @@ export type Command =
   | 'run' | 'run-file' | 'format' | 'insert-assign' | 'insert-pipe'
   | 'interrupt' | 'restart' | 'focus-editor' | 'focus-console'
 
+/** What you can pick after right-clicking something in the file list. */
+export type FileAction = 'rename' | 'save-as' | 'delete'
+
+/** Where Save As put the file. */
+export interface SavedAs {
+  path: string
+  mtime: number
+  inProject: boolean
+}
+
 export type SaveResult = { saved: true; file: FileContents } | { saved: false }
 
 export interface Api {
@@ -95,6 +105,14 @@ export interface Api {
   /** `path` null asks for a name. `mtime` guards against overwriting newer edits. */
   save(path: string | null, text: string, mtime: number): Promise<SaveResult>
   mtime(path: string): Promise<number | null>
+  /** Shows the right-click menu. Resolves when it closes; a choice arrives in onFileAction. */
+  fileMenu(path: string, dir: boolean): Promise<void>
+  /** Returns the new path. */
+  rename(path: string, name: string): Promise<string>
+  /** Asks for a name. `text` is what the editor holds, or null to copy the file as it is. */
+  saveAs(path: string, text: string | null): Promise<SavedAs | null>
+  /** Asks first. `unsaved` names open files whose changes would go too. */
+  trash(path: string, unsaved: string[]): Promise<boolean>
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>
   setUnsaved(names: string[]): void
 
@@ -113,6 +131,7 @@ export interface Api {
   onStatus(fn: (status: RStatus) => void): () => void
   onState(fn: (state: RState) => void): () => void
   onCommand(fn: (command: Command) => void): () => void
+  onFileAction(fn: (choice: { action: FileAction; path: string }) => void): () => void
   onFilesChanged(fn: () => void): () => void
   onSaveAll(fn: () => Promise<boolean>): () => void
 }

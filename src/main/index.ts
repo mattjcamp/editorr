@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron'
-import type { PageRequest, Project, SaveResult } from '../shared/types'
+import type { FileAction, PageRequest, Project, SavedAs, SaveResult } from '../shared/types'
 import * as files from './files'
 import { buildMenu } from './menu'
 import { RSession } from './rSession'
@@ -167,6 +167,13 @@ function inside(ws: Workspace, path: string): string {
   return full
 }
 
+/** The same, for things that would be a disaster to do to the project folder itself. */
+function item(ws: Workspace, path: string): string {
+  const full = inside(ws, path)
+  if (full === ws.root) throw new Error('That is the project folder itself')
+  return full
+}
+
 function handle<A extends unknown[], T>(channel: string, fn: (ws: Workspace, ...args: A) => T): void {
   ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args) => fn(workspace(e), ...(args as A)))
 }
@@ -199,6 +206,44 @@ handle('save', async (ws, path: string | null, text: string, mtime: number): Pro
     target = picked.filePath
   }
   return { saved: true, file: await files.write(inside(ws, target), text) }
+})
+handle('file-menu', (ws, path: string, dir: boolean) => {
+  const choice = (label: string, action: FileAction): Electron.MenuItemConstructorOptions => ({
+    label,
+    click: () => ws.window.webContents.send('file-action', { action, path })
+  })
+  const menu = Menu.buildFromTemplate([
+    choice('Rename', 'rename'),
+    ...(dir ? [] : [choice('Save As…', 'save-as')]),
+    { type: 'separator' },
+    choice('Delete', 'delete')
+  ])
+  return new Promise<void>((closed) => menu.popup({ window: ws.window, callback: closed }))
+})
+handle('rename', (ws, path: string, name: string) => files.rename(item(ws, path), name))
+handle('save-as', async (ws, path: string, text: string | null): Promise<SavedAs | null> => {
+  const from = item(ws, path)
+  const picked = await dialog.showSaveDialog(ws.window, { defaultPath: from })
+  if (picked.canceled || !picked.filePath) return null
+  const target = resolve(picked.filePath)
+  // You picked the place yourself, so a copy may also go outside the project.
+  return { path: target, mtime: await files.saveAs(from, target, text), inProject: files.isInside(ws.root!, target) }
+})
+handle('trash', async (ws, path: string, unsaved: string[]) => {
+  const target = item(ws, path)
+  const { response } = await dialog.showMessageBox(ws.window, {
+    type: 'warning',
+    message: `Delete ${basename(target)}?`,
+    detail: `It moves to the Trash, so you can still get it back.${
+      unsaved.length ? `\n\nUnsaved changes will be lost: ${unsaved.join(', ')}` : ''
+    }`,
+    buttons: ['Move to Trash', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1
+  })
+  if (response !== 0) return false
+  await shell.trashItem(target)
+  return true
 })
 handle('confirm-discard', async (ws, name: string) => {
   const { response } = await dialog.showMessageBox(ws.window, {

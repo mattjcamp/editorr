@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FileEntry, Project, RObject } from '../../shared/types'
 import { ChevronIcon, TableIcon } from './icons'
+import { movedPath } from './paths'
 
 interface TreeProps {
   dir: string
@@ -8,42 +9,95 @@ interface TreeProps {
   /** Changes when files on disk may have changed. */
   tick: number
   current: string | null
+  /** The folders that are unfolded, at any depth. */
+  open: ReadonlySet<string>
+  renaming: string | null
+  onToggle(path: string): void
   onOpen(path: string): void
+  /** Called without a name when nothing should change. Resolves to whether the editing is over. */
+  onRename(path: string, name?: string): Promise<boolean>
 }
 
-function Tree({ dir, depth, tick, current, onOpen }: TreeProps): React.JSX.Element {
+/** The name of a file, being edited in the list. */
+function NameInput({ name, dir, onDone }: { name: string; dir: boolean; onDone(name?: string): Promise<boolean> }): React.JSX.Element {
+  const input = useRef<HTMLInputElement>(null)
+  const done = useRef(false)
+  useEffect(() => {
+    const dot = dir ? -1 : name.lastIndexOf('.')
+    input.current?.focus()
+    input.current?.setSelectionRange(0, dot > 0 ? dot : name.length)
+    input.current?.scrollIntoView({ block: 'nearest' })
+  }, [name, dir])
+
+  const finish = async (keep: boolean, leaving = false): Promise<void> => {
+    if (done.current) return
+    done.current = true
+    const to = input.current?.value.trim()
+    const over = await onDone(keep && to && to !== name ? to : undefined)
+    if (over) return
+    // The name didn't work. Let you fix it, unless you are already doing something else.
+    if (leaving) void onDone()
+    else done.current = false
+  }
+
+  return (
+    <input
+      ref={input}
+      className="name-input"
+      aria-label={`New name for ${name}`}
+      defaultValue={name}
+      spellCheck={false}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter') void finish(true)
+        if (e.key === 'Escape') void finish(false)
+      }}
+      // Going to another app and back shouldn't end it.
+      onBlur={() => document.hasFocus() && void finish(true, true)}
+    />
+  )
+}
+
+function Tree(props: TreeProps): React.JSX.Element {
+  const { dir, depth, tick, current, open, renaming, onToggle, onOpen, onRename } = props
   const [entries, setEntries] = useState<FileEntry[]>([])
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const [menuFor, setMenuFor] = useState<string | null>(null)
 
   const load = useCallback(() => {
     window.api.list(dir).then(setEntries, () => setEntries([]))
   }, [dir])
   useEffect(load, [load, tick])
 
-  const toggle = (path: string): void =>
-    setOpen((was) => {
-      const now = new Set(was)
-      if (!now.delete(path)) now.add(path)
-      return now
-    })
+  const showMenu = (e: React.MouseEvent, entry: FileEntry): void => {
+    e.preventDefault()
+    setMenuFor(entry.path)
+    void window.api.fileMenu(entry.path, entry.dir).finally(() => setMenuFor(null))
+  }
 
   return (
     <ul>
       {entries.map((e) => (
         <li key={e.path}>
-          <button
-            className="row"
-            style={{ paddingLeft: 12 + depth * 14 }}
-            aria-expanded={e.dir ? open.has(e.path) : undefined}
-            aria-current={e.path === current || undefined}
-            onClick={() => (e.dir ? toggle(e.path) : onOpen(e.path))}
-          >
-            <span className="twist">{e.dir && <ChevronIcon />}</span>
-            <span className="name">{e.name}</span>
-          </button>
-          {e.dir && open.has(e.path) && (
-            <Tree dir={e.path} depth={depth + 1} tick={tick} current={current} onOpen={onOpen} />
+          {e.path === renaming ? (
+            <div className="row" style={{ paddingLeft: 12 + depth * 14 }}>
+              <span className="twist" />
+              <NameInput name={e.name} dir={e.dir} onDone={(name) => onRename(e.path, name)} />
+            </div>
+          ) : (
+            <button
+              className="row"
+              style={{ paddingLeft: 12 + depth * 14 }}
+              aria-expanded={e.dir ? open.has(e.path) : undefined}
+              aria-current={e.path === current || undefined}
+              data-menu={e.path === menuFor || undefined}
+              onClick={() => (e.dir ? onToggle(e.path) : onOpen(e.path))}
+              onContextMenu={(event) => showMenu(event, e)}
+            >
+              <span className="twist">{e.dir && <ChevronIcon />}</span>
+              <span className="name">{e.name}</span>
+            </button>
           )}
+          {e.dir && open.has(e.path) && <Tree {...props} dir={e.path} depth={depth + 1} />}
         </li>
       ))}
     </ul>
@@ -55,19 +109,51 @@ interface Props {
   tick: number
   current: string | null
   objects: RObject[]
+  /** The file or folder whose name is being edited. */
+  renaming: string | null
   onOpen(path: string): void
+  /** Resolves to the new path, or null if it didn't work. */
+  onRename(path: string, name: string): Promise<string | null>
+  onRenameEnd(): void
 }
 
 const ORDER = { table: 0, value: 1, other: 2, function: 3 }
 
-export function Sidebar({ project, tick, current, objects, onOpen }: Props): React.JSX.Element {
+export function Sidebar({ project, tick, current, objects, renaming, onOpen, onRename, onRenameEnd }: Props): React.JSX.Element {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (path: string): void =>
+    setOpen((was) => {
+      const now = new Set(was)
+      if (!now.delete(path)) now.add(path)
+      return now
+    })
+  const rename = async (path: string, name?: string): Promise<boolean> => {
+    if (name) {
+      const to = await onRename(path, name)
+      if (!to) return false
+      // A renamed folder stays unfolded.
+      setOpen((was) => new Set([...was].map((p) => movedPath(p, path, to))))
+    }
+    onRenameEnd()
+    return true
+  }
   const sorted = [...objects].sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
   return (
     <aside className="sidebar">
       <div className="titlebar" />
       <nav className="files" aria-label="Files">
         <h2>{project.name}</h2>
-        <Tree dir={project.root} depth={0} tick={tick} current={current} onOpen={onOpen} />
+        <Tree
+          dir={project.root}
+          depth={0}
+          tick={tick}
+          current={current}
+          open={open}
+          renaming={renaming}
+          onToggle={toggle}
+          onOpen={onOpen}
+          onRename={rename}
+        />
       </nav>
       <section className="environment" aria-label="Environment">
         <h2>Environment</h2>
