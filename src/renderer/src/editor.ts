@@ -10,6 +10,7 @@ import {
 import { formatR, formatRange, RSyntaxError } from '../../r/format'
 import { statementAt } from '../../r/statements'
 import { formatSql, formatSqlRange, SqlSyntaxError } from '../../sql/format'
+import { sqlStatements, sqlStatementsAt } from '../../sql/statements'
 import { complete, keepTypedName } from './completion'
 import { placeCard } from './helpCard'
 import { markdownSupport, type MarkdownHost } from './markdown'
@@ -133,6 +134,27 @@ export function takeCodeToRun(view: EditorView, rCode: boolean): string | null {
   if (!found) return null
   view.dispatch({ selection: { anchor: found.next }, scrollIntoView: true })
   return state.sliceDoc(found.run.from, found.run.to)
+}
+
+/**
+ * The SQL statements Cmd+Enter should run, or all of them. Moves the cursor on
+ * like takeCodeToRun. Throws SqlSyntaxError if it can't tell where they end.
+ */
+export function takeSqlToRun(view: EditorView, whole: boolean): string[] {
+  const { state } = view
+  const src = state.doc.toString()
+  const sel = state.selection.main
+  const texts = (code: string, ranges: { from: number; to: number }[]): string[] => ranges.map((r) => code.slice(r.from, r.to))
+  if (whole) return texts(src, sqlStatements(src))
+  if (!sel.empty) {
+    const code = state.sliceDoc(sel.from, sel.to)
+    return texts(code, sqlStatements(code))
+  }
+  const line = state.doc.lineAt(sel.head)
+  const found = sqlStatementsAt(src, line.from, line.to)
+  if (!found) return []
+  view.dispatch({ selection: { anchor: found.next }, scrollIntoView: true })
+  return texts(src, found.run)
 }
 
 /** Format the selected statements, or the whole file. Returns a message if it can't. */

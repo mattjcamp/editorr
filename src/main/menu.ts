@@ -52,6 +52,7 @@ export function buildMenu(openProject: (from?: BrowserWindow) => void): Menu {
       submenu: [
         command('Go to Editor', 'focus-editor', 'Ctrl+1'),
         command('Go to Console', 'focus-console', 'Ctrl+2'),
+        command('Go to Environment', 'environment', 'Ctrl+3'),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },

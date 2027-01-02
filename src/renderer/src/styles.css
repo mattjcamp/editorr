@@ -105,6 +105,32 @@ button.row:hover, button.row[data-menu] { background: var(--hover); }
   font-variant-numeric: tabular-nums;
 }
 
+.heading { display: flex; align-items: center; justify-content: space-between; margin: -4px 8px 2px 0; }
+.heading h2 { padding-bottom: 0; }
+.connection-mark { width: 14px; height: 14px; flex: none; border: 1.5px solid var(--faint); border-radius: 50%; }
+.connection-mark:hover { border-color: var(--accent); }
+.connection-mark[aria-checked='true'] { border: 4px solid var(--accent); }
+
+/* Environment tab */
+.environment-pane { overflow-y: auto; padding: 16px 24px 40px; }
+.environment-pane h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.environment-pane h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
+.environment-pane p { margin: 0 0 6px; }
+.environment-pane section { max-width: 760px; margin-bottom: 24px; }
+.entry { display: flex; align-items: center; gap: 10px; height: 32px; border-bottom: 1px solid var(--hairline); }
+.unfold { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; text-align: left; white-space: nowrap; }
+.unfold:hover { background: var(--quiet); }
+.unfold[aria-expanded='true'] .twist svg { transform: rotate(90deg); }
+.unfold .name { font: 12px var(--mono); margin-right: 14px; }
+.unfold .muted { overflow: hidden; text-overflow: ellipsis; }
+.current { color: var(--accent); }
+.details { padding: 8px 0 12px 18px; user-select: text; overflow-wrap: anywhere; }
+.details table { border-spacing: 0; }
+.details th, .details td { padding: 2px 20px 2px 0; text-align: left; vertical-align: top; font-weight: 400; }
+.details th { font: 12px/1.6 var(--mono); white-space: nowrap; }
+.details pre { margin: 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.table-names { columns: 200px; font: 12px/1.7 var(--mono); }
+
 /* Tabs */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tabs {
@@ -129,6 +155,18 @@ button.row:hover, button.row[data-menu] { background: var(--hover); }
 .close.dirty:not(:hover)::after { content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .actions { display: flex; align-items: center; gap: 4px; padding: 0 12px; position: sticky; right: 0; background: var(--surface); }
 
+select.connection {
+  -webkit-app-region: no-drag;
+  max-width: 260px;
+  height: 26px;
+  padding: 0 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+select.connection:disabled { color: var(--muted); }
 button.text { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 6px; }
 button.text:hover, button.icon:hover:enabled { background: var(--hover); }
 button.text[aria-pressed='true'] { background: #ddf4ff; color: var(--accent); }

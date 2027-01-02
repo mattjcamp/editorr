@@ -1,5 +1,5 @@
 // Drives the real app with a real R: open a project, run code, format it, look
-// at a dataset. Needs R. Run it with `npm run test:app`.
+// at a dataset. Needs R with the DBI and RSQLite packages. Run it with `npm run test:app`.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -52,10 +52,11 @@ try {
     }
   }
   const goToLine = async (n) => {
-    await page.locator('.cm-content').focus()
+    await page.locator('.pane:not([hidden]) .cm-content').focus()
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
     for (let i = 1; i < n; i++) await page.keyboard.press('ArrowDown')
   }
+  const activeTab = () => page.locator('.tab[data-active]').innerText()
   const object = (name) => page.locator('.environment .object', { hasText: name })
 
   await until('R starts', () => page.locator('.status.ready').isVisible())
@@ -201,12 +202,61 @@ try {
   await until('SQL is coloured', async () =>
     (await query.locator('span', { hasText: /^select$/ }).evaluate((el) => getComputedStyle(el).color)) === 'rgb(207, 34, 46)')
   await command('run')
-  await until('running SQL says to use R', () => page.locator('.toast', { hasText: 'from an R file' }).isVisible())
+  await until('running SQL without a connection says what to do', () => page.locator('.toast', { hasText: 'Connect to a database' }).isVisible())
   await page.getByRole('button', { name: 'Format' }).click()
   await until('SQL is formatted', async () => /SELECT\n  r\.region\n  , count\(\*\) AS orders\n/.test(await query.innerText()))
   await shot('sql')
   await command('save')
   await until('and saved', async () => /^FROM sales s$/m.test(readFileSync(join(project, 'orders.sql'), 'utf8')))
+
+  const inR = async (code) => {
+    await page.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type(`${code}\n`)
+  }
+  const picker = page.getByLabel('Data connection', { exact: true })
+  const connected = (name) => page.locator('.sidebar').getByRole('radio', { name: `Run SQL on ${name}`, exact: true, checked: true }).isVisible()
+  await inR('shop <- DBI::dbConnect(RSQLite::SQLite(), "shop.sqlite"); DBI::dbWriteTable(shop, "regions", data.frame(id = 1:3, region = c("North", "South", "East")))')
+  await inR('DBI::dbWriteTable(shop, "sales", data.frame(id = 1:1200, region_id = rep(1:3, 400), year = rep(2024:2026, each = 400), amount = round(seq(10, 5000, length.out = 1200), 2)))')
+  await until('the only connection is the current one', () => connected('shop'))
+  assert.match(await object('shop').innerText(), /SQLite · shop\.sqlite/)
+  await page.locator('.files .row', { hasText: 'regions.sql' }).click()
+  const regions = page.locator('.pane:not([hidden]) .cm-content')
+  await until('another SQL file opens', async () => (await activeTab()).includes('regions.sql') && (await regions.innerText()).startsWith('-- Orders in each'))
+  await goToLine(1)
+  await command('run')
+  await until('SQL runs in the console', async () => /North +133 +[\d.]+\n.*# 3 rows × 3 columns/s.test(await terminal()))
+  assert.match(await activeTab(), /regions\.sql/)
+  await shot('sql-run')
+  await command('run')
+  await until('the cursor moved on to the next statement', async () => /# Done/.test(await terminal()))
+  await command('run')
+  await until('the whole result is in a tab', async () => /# 241 rows × 4 columns\. The SQL result tab also has 231 more rows/.test((await terminal()).replace(/\n/g, '')))
+  await page.locator('.tab', { hasText: 'SQL result' }).locator('[role=tab]').click()
+  await until('which shows all of its rows', () => page.locator('.pane:not([hidden])').getByText('241 rows').isVisible())
+
+  await inR('sales <- DBI::dbReadTable(shop, "sales"); regions <- unique(sales$region_id)')
+  await inR('scratch <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")')
+  await until('another connection joins the list', () => object('scratch').isVisible())
+  assert.ok(await connected('shop'))
+  await command('environment')
+  const environment = page.locator('.environment-pane')
+  await environment.getByRole('button', { name: /^shop/ }).click()
+  await until('a connection unfolds into its tables', async () => /big_orders/.test(await environment.locator('.details').innerText()))
+  await environment.getByRole('button', { name: /^sales/ }).click()
+  await until('and a dataset into its columns', async () => /amount\s+dbl\s+10\.00, 14/.test(await environment.locator('.details').last().innerText()))
+  await shot('environment')
+  await environment.getByRole('radio', { name: 'Run SQL on scratch' }).click()
+  await until('choosing a connection in the tab', () => connected('scratch'))
+  await page.locator('.tab', { hasText: 'regions.sql' }).locator('[role=tab]').click()
+  assert.equal(await picker.inputValue(), 'scratch')
+  await command('run-file')
+  await until('a failing statement stops the rest', async () => /in statement 1: no such table: sales/.test((await terminal()).replace(/\n/g, '')))
+  await picker.selectOption('shop')
+  await until('choosing one next to Run', () => connected('shop'))
+  await inR('DBI::dbDisconnect(shop)')
+  await until('closing it does not move SQL to another database', async () => (await picker.inputValue()) === '')
+  await command('run')
+  await until('and asks which one to use', () => page.locator('.toast', { hasText: 'Choose the data connection' }).isVisible())
 
   await page.locator('.files .row', { hasText: 'notes.md' }).click()
   const notes = page.locator('.pane:not([hidden]) .cm-content')
@@ -287,7 +337,6 @@ try {
   const saveTo = (path) => app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: !filePath, filePath: filePath ?? '' })
   }, path)
-  const activeTab = () => page.locator('.tab[data-active]').innerText()
   const editor = page.locator('.pane:not([hidden]) .cm-content')
   const nameInput = page.locator('.name-input')
   const row = (name) => page.locator('.files .row').filter({ has: page.getByText(name, { exact: true }) })
