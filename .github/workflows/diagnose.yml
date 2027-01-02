@@ -19,7 +19,7 @@ jobs:
           ls /opt/X11/bin | head -3
           launchctl bootstrap gui/$(id -u) /Library/LaunchAgents/org.xquartz.startx.plist || launchctl load /Library/LaunchAgents/org.xquartz.startx.plist || true
           launchctl getenv DISPLAY
-          open -a XQuartz; sleep 5; ls /tmp/.X11-unix || true
+          open /Applications/Utilities/XQuartz.app || true; sleep 4
       - run: |
           echo "DISPLAY=$DISPLAY"; cat ~/.Rprofile || true; ls -d /Applications/Utilities/XQuartz.app || true
           mv ~/.Rprofile ~/old.Rprofile || true
