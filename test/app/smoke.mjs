@@ -87,6 +87,37 @@ try {
   await page.locator('.files .row', { hasText: 'analysis.R' }).click()
   await page.locator('.cm-content').waitFor()
 
+  const size = (what) => page.locator(what).boundingBox()
+  const drag = async (name, dx, dy) => {
+    const box = await page.getByRole('separator', { name }).boundingBox()
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 4 })
+    await page.mouse.up()
+  }
+  const heading = (list) => page.locator(`.list.${list} h2 button`)
+  const was = { files: await size('.list.files'), sidebar: await size('.sidebar') }
+  await drag('Space for the files and the environment', 0, 100)
+  await until('dragging the line gives the files more space', async () => Math.abs((await size('.list.files')).height - was.files.height - 100) < 2)
+  await drag('Space for the files and the environment', 0, 2000)
+  await until('and always leaves some for the environment', async () => Math.abs((await size('.list.environment')).height - 90) < 2)
+  await page.getByRole('separator', { name: 'Space for the files and the environment' }).dblclick()
+  await until('double-clicking it puts it back', async () => Math.abs((await size('.list.files')).height - was.files.height) < 2)
+  await drag('Width of the lists on the left', 80, 0)
+  await until('the lists can be wider', async () => Math.abs((await size('.sidebar')).width - was.sidebar.width - 80) < 2)
+  await page.getByRole('separator', { name: 'Width of the lists on the left' }).press('ArrowLeft')
+  await until('with the keyboard too', async () => Math.abs((await size('.sidebar')).width - was.sidebar.width - 64) < 2)
+  await heading('environment').click()
+  await until('folding the environment gives its space to the files', async () =>
+    (await size('.list.environment')).height < 40 && (await size('.list.files')).height > was.files.height + 150)
+  await heading('files').click()
+  await until('both can be folded', async () => (await size('.list.files')).height < 40 && !(await page.locator('.files .row').first().isVisible()))
+  await heading('environment').click()
+  await until('and the environment can have it all', async () => (await size('.list.environment')).height > was.files.height)
+  await heading('files').click()
+  await until('unfolding brings back the sizes', async () => Math.abs((await size('.list.files')).height - was.files.height) < 2)
+
   assert.equal(await exports(), 'false,false')
   await goToLine(1)
   await command('run')
@@ -140,6 +171,8 @@ try {
   const csv = join(dir, 'north é.csv')
   await saveTo(null)
   await command('export-csv')
+  // Wait for the dialog, or this export would get the answer meant for the next one.
+  await until('an export can be cancelled', () => app.evaluate(() => !!globalThis.suggested))
   await saveTo(csv)
   await command('export-csv')
   await until('exporting to CSV says what it wrote', () => page.locator('.toast', { hasText: 'Exported 200 rows to north é.csv' }).isVisible())

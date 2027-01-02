@@ -53,6 +53,8 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 | ⇧⌘0 | Restart R |
 | ⌃1, ⌃2, ⌃3 | Go to the editor, the console or the environment |
 
+The files and the environment are on the left. Click a heading to fold its list, which gives the space to the other one. Drag the line between them to share the height, or the line next to them to make both wider. Double-click a line to put it back. The app remembers all of this.
+
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
 `install.packages()` gets packages from CRAN's main address, without asking for a server first. To use another one, set `options(repos = ...)` in your `.Rprofile`.
