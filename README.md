@@ -51,7 +51,7 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 | ⇧⌘M | Insert `%>%`, in the editor or the console |
 | ⌘. | Stop R |
 | ⇧⌘0 | Restart R |
-| ⌃1, ⌃2 | Go to the editor or the console |
+| ⌃1, ⌃2, ⌃3 | Go to the editor, the console or the environment |
 
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
@@ -94,9 +94,19 @@ GROUP BY r.region
 - Keywords are in capitals. Names and functions stay as you typed them.
 - It knows queries, `INSERT`, `UPDATE`, `DELETE`, and creating tables and views, as written for PostgreSQL, SQL Server and SQLite. Anything else, such as a stored procedure, stays exactly as it is.
 
-SQL files are only edited here. To run one, call it from R.
-
 Formatting only moves white space and comments, and puts SQL keywords in capitals. It checks that nothing else changed, and leaves the file alone if it did.
+
+### Running SQL
+
+SQL runs through R, on a connection you opened there with DBI or a package built on it, such as `con <- simpler::get_default_connection()`.
+
+- ⌘↩ runs the statement under the cursor and moves to the next one, and ⇧⌘↩ runs the whole file. If a statement fails, the ones after it don't run.
+- The console shows the first 10 rows. The whole result is in the **SQL result** tab, and in R as `.Last.value` until you run something else.
+- Open connections are in the **Environment** list. The filled circle marks the one SQL runs on. Click another circle to change it, or use the menu next to **Run**.
+- A connection that is the only one is used straight away. When it closes, SQL doesn't move to another one until you choose it.
+- With `simpler` loaded, its active connection and the one here are always the same.
+
+The button next to **Environment**, or ⌃3, opens it in a tab. Unfold anything there for more: the server and tables of a connection, the columns of a dataset, the arguments of a function.
 
 ### Markdown
 
@@ -116,6 +126,6 @@ A Markdown file looks finished while you write it. The line with the cursor show
 | `src/sql` | The same for SQL |
 | `src/main` | The app itself: windows, files, and the R process |
 | `src/renderer` | What you see |
-| `resources/bridge.R` | Loaded into R so the app can read the environment, datasets and help |
+| `resources/bridge.R` | Loaded into R so the app can read the environment, datasets and help, and run SQL |
 
-`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R.
+`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R, which needs the DBI and RSQLite packages.

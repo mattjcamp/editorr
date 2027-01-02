@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, type IPty } from 'node-pty'
-import type { CompletionQuery, Completions, Help, HelpQuery, Page, PageRequest, RState, RStatus } from '../shared/types'
+import type { CompletionQuery, Completions, Details, Help, HelpQuery, Page, PageRequest, RState, RStatus } from '../shared/types'
 import { findR, userEnv } from './findR'
 
 const CLEAR_LINE = '\x05\x15' // to the end of the line, then delete back to its start
@@ -219,6 +219,15 @@ export class RSession {
 
   async view(name: string): Promise<void> {
     if (await this.whenIdle()) this.on.state(await this.ask<RState>('open', { name }))
+  }
+
+  async useConnection(name: string): Promise<void> {
+    if (await this.whenIdle()) this.on.state(await this.ask<RState>('use', { name }))
+  }
+
+  async details(name: string): Promise<Details> {
+    if (!(await this.whenIdle())) throw new Error('R is not running')
+    return this.ask<Details>('details', { name })
   }
 
   async page(q: PageRequest): Promise<Page> {

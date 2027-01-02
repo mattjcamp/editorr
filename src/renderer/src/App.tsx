@@ -6,9 +6,11 @@ import { imageType } from '../../shared/images'
 import type { Command, DataSet, FileAction, FileContents, Project, RObject, RStatus } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
-import { canFormat, format, insert, isR, languageOf, takeCodeToRun } from './editor'
+import { sqlCall } from '../../sql/statements'
+import { canFormat, format, insert, isR, languageOf, takeCodeToRun, takeSqlToRun } from './editor'
+import { EnvironmentPane } from './EnvironmentPane'
 import { FilePane } from './FilePane'
-import { CloseIcon, PictureIcon, TableIcon } from './icons'
+import { CloseIcon, EnvironmentIcon, PictureIcon, TableIcon } from './icons'
 import { ImagePane } from './ImagePane'
 import { baseName, isWithin, movedPath } from './paths'
 import { Sidebar } from './Sidebar'
@@ -33,7 +35,15 @@ interface ImageTab {
   name: string
   path: string
 }
-type Tab = FileTab | DataTab | ImageTab
+interface EnvironmentTab {
+  kind: 'environment'
+  id: string
+  name: string
+}
+type Tab = FileTab | DataTab | ImageTab | EnvironmentTab
+
+/** The file or picture a tab shows, if it has one. */
+const pathOf = (t: Tab): string | null => ('path' in t ? t.path : null)
 
 /** What we know about a file that React doesn't need to draw. */
 interface OpenFile {
@@ -87,6 +97,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [objects, setObjects] = useState<RObject[]>([])
+  const [connection, setConnection] = useState<string | null>(null)
+  const [sqlRuns, setSqlRuns] = useState(0)
   const [version, setVersion] = useState('')
   const [status, setStatus] = useState<RStatus>({ state: 'starting' })
   const [tick, setTick] = useState(0)
@@ -95,8 +107,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const [consoleHeight, setConsoleHeight] = useState(() => Number(localStorage.getItem('console-height')) || 280)
   const files = useRef(new Map<string, OpenFile>())
   const terminal = useRef<Terminal>(null)
-  const ref = useRef({ tabs, activeId })
-  ref.current = { tabs, activeId }
+  const ref = useRef({ tabs, activeId, connection, objects })
+  ref.current = { tabs, activeId, connection, objects }
 
   const active = tabs.find((t) => t.id === activeId)
   const patch = useCallback((id: string, change: Partial<FileTab>) => {
@@ -230,8 +242,9 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       // Open files follow along, with their unsaved changes.
       setTabs((all) =>
         all.map((t) => {
-          if (t.kind === 'data' || !t.path || !isWithin(t.path, path)) return t
-          const now = movedPath(t.path, path, to)
+          const was = pathOf(t)
+          if (!was || !isWithin(was, path)) return t
+          const now = movedPath(was, path, to)
           return { ...t, path: now, name: baseName(now) }
         })
       )
@@ -269,7 +282,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
 
   const trash = useCallback(
     async (path: string): Promise<void> => {
-      const affected = (t: Tab): boolean => t.kind !== 'data' && !!t.path && isWithin(t.path, path)
+      const affected = (t: Tab): boolean => isWithin(pathOf(t) ?? '', path)
       const unsaved = ref.current.tabs.flatMap((t) => (t.kind === 'file' && t.dirty && affected(t) ? [t.name] : []))
       try {
         if (!(await window.api.trash(path, unsaved))) return
@@ -317,7 +330,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   }, [memory, openFile])
   useEffect(() => {
     if (tabs.length || activeId) {
-      localStorage.setItem(memory, JSON.stringify(tabs.flatMap((t) => (t.kind !== 'data' && t.path ? [t.path] : []))))
+      localStorage.setItem(memory, JSON.stringify(tabs.flatMap((t) => pathOf(t) ?? [])))
     }
   }, [tabs, activeId, memory])
 
@@ -325,11 +338,15 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   useEffect(() => {
     const offStatus = window.api.onStatus((s) => {
       setStatus(s)
-      if (s.state === 'starting' || s.state === 'stopped') setObjects([])
+      if (s.state !== 'starting' && s.state !== 'stopped') return
+      setObjects([])
+      setConnection(null)
     })
     const offState = window.api.onState((s) => {
       setVersion(s.version)
       setObjects(s.objects)
+      setConnection(s.connection)
+      setSqlRuns(s.sqlRuns)
       if (!s.views.length) return
       // Viewing the same thing again replaces its tab.
       const fresh = s.views.map((data): DataTab => ({ kind: 'data', id: `data:${data.title}`, name: data.title, data }))
@@ -345,11 +362,39 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         }
         return next
       })
-      setActiveId(fresh[fresh.length - 1].id)
+      const shown = s.views.findLastIndex((data) => !data.background)
+      if (shown >= 0) setActiveId(fresh[shown].id)
     })
     return () => {
       offStatus()
       offState()
+    }
+  }, [])
+
+  const showEnvironment = useCallback(() => {
+    const tab: Tab = { kind: 'environment', id: 'environment', name: 'Environment' }
+    setTabs((all) => (all.some((t) => t.id === tab.id) ? all : [...all, tab]))
+    setActiveId(tab.id)
+  }, [])
+
+  const connect = useCallback((name: string) => {
+    window.api.useConnection(name).catch((e: unknown) => setMessage(`Couldn't use ${name}: ${reason(e)}`))
+  }, [])
+
+  const runSql = useCallback((view: EditorView, whole: boolean) => {
+    const { connection: on, objects: known } = ref.current
+    if (!on) {
+      return setMessage(
+        known.some((o) => o.kind === 'connection')
+          ? 'Choose the data connection to run this on, at the top right'
+          : 'Connect to a database in R first, such as con <- simpler::get_default_connection()'
+      )
+    }
+    try {
+      const sql = takeSqlToRun(view, whole)
+      if (sql.length) window.api.runCode(sqlCall(on, sql))
+    } catch (e) {
+      setMessage(`Can't run this yet: ${reason(e)}`)
     }
   }, [])
 
@@ -359,17 +404,20 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       const tab = all.find((t) => t.id === id)
       const view = tab?.kind === 'file' ? files.current.get(tab.id)?.view : null
       const rCode = tab?.kind === 'file' && isR(tab.name)
+      const sqlCode = tab?.kind === 'file' && languageOf(tab.name) === 'sql'
       switch (name) {
         case 'new-file': return newFile()
         case 'save': return void (tab?.kind === 'file' && save(tab.id))
         case 'close-tab': return void (tab && closeTab(tab.id))
         case 'run': {
-          if (tab && languageOf(tab.name) === 'sql') return setMessage('The console runs R, so run this SQL from an R file')
+          if (view && sqlCode) return runSql(view, false)
           const code = view && takeCodeToRun(view, rCode)
           if (code?.trim()) window.api.runCode(code)
           return
         }
-        case 'run-file': return void (view && rCode && window.api.runCode(view.state.doc.toString()))
+        case 'run-file':
+          if (view && sqlCode) return runSql(view, true)
+          return void (view && rCode && window.api.runCode(view.state.doc.toString()))
         case 'format': return void (view && tab && setMessage(format(view, languageOf(tab.name))))
         case 'insert-assign':
         case 'insert-pipe': {
@@ -385,9 +433,10 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         }
         case 'focus-editor': return view?.focus()
         case 'focus-console': return terminal.current?.focus()
+        case 'environment': return showEnvironment()
       }
     },
-    [newFile, save, closeTab]
+    [newFile, save, closeTab, runSql, showEnvironment]
   )
   useEffect(() => window.api.onCommand(command), [command])
 
@@ -436,25 +485,31 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
     if (tab?.kind === 'file' && tab.dirty !== dirty) patch(id, { dirty })
   }
 
+  const connections = objects.filter((o) => o.kind === 'connection')
+
   return (
     <div className="app">
       <Sidebar
         project={project}
         tick={tick}
-        current={active && active.kind !== 'data' ? active.path : null}
+        current={active ? pathOf(active) : null}
         objects={objects}
+        connection={connection}
         renaming={renaming}
         onOpen={(path) => void openFile(path)}
         onRename={rename}
         onRenameEnd={() => setRenaming(null)}
+        onUseConnection={connect}
+        onShowEnvironment={showEnvironment}
       />
       <main className="main">
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
             <div key={t.id} className="tab" data-active={t.id === activeId || undefined}>
-              <button role="tab" aria-selected={t.id === activeId} title={t.kind === 'data' ? t.name : (t.path ?? t.name)} onClick={() => setActiveId(t.id)}>
+              <button role="tab" aria-selected={t.id === activeId} title={pathOf(t) ?? t.name} onClick={() => setActiveId(t.id)}>
                 {t.kind === 'data' && <TableIcon />}
                 {t.kind === 'image' && <PictureIcon />}
+                {t.kind === 'environment' && <EnvironmentIcon />}
                 {t.name}
               </button>
               <button
@@ -469,10 +524,21 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
           <span className="spacer" />
           {active?.kind === 'file' && canFormat(languageOf(active.name)) && (
             <div className="actions">
-              <button className="text" title="Format (⇧⌘A)" onClick={() => command('format')}>Format</button>
-              {isR(active.name) && (
-                <button className="text" title="Run line or selection (⌘↩)" onClick={() => command('run')}>Run</button>
+              {languageOf(active.name) === 'sql' && (
+                <select
+                  className="connection"
+                  aria-label="Data connection"
+                  title="Where this SQL runs"
+                  value={connection ?? ''}
+                  disabled={!connections.length}
+                  onChange={(e) => connect(e.target.value)}
+                >
+                  {!connection && <option value="" disabled>{connections.length ? 'Choose connection' : 'No data connection'}</option>}
+                  {connections.map((o) => <option key={o.name} value={o.name}>{o.name} ({o.detail})</option>)}
+                </select>
               )}
+              <button className="text" title="Format (⇧⌘A)" onClick={() => command('format')}>Format</button>
+              <button className="text" title={`Run ${isR(active.name) ? 'line' : 'statement'} or selection (⌘↩)`} onClick={() => command('run')}>Run</button>
             </div>
           )}
           {active?.kind === 'image' && imageType(active.path) === 'svg+xml' && (
@@ -501,6 +567,15 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
               />
             ) : t.kind === 'image' ? (
               <ImagePane key={t.id} path={t.path} name={t.name} active={t.id === activeId} tick={tick} />
+            ) : t.kind === 'environment' ? (
+              <EnvironmentPane
+                key={t.id}
+                objects={objects}
+                connection={connection}
+                sqlRuns={sqlRuns}
+                active={t.id === activeId}
+                onUse={connect}
+              />
             ) : (
               <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} />
             )

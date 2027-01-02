@@ -13,7 +13,8 @@ export interface FileContents {
 
 export interface RObject {
   name: string
-  kind: 'table' | 'function' | 'value' | 'other'
+  /** A connection is to a database, and open. */
+  kind: 'connection' | 'table' | 'function' | 'value' | 'other'
   detail: string
 }
 
@@ -28,6 +29,8 @@ export interface Column {
 export interface DataSet {
   id: string
   title: string
+  /** Gets a tab, but you stay where you are. */
+  background: boolean
   rows: number
   columns: Column[]
 }
@@ -35,6 +38,10 @@ export interface DataSet {
 export interface RState {
   version: string
   objects: RObject[]
+  /** The name of the connection that SQL runs on. */
+  connection: string | null
+  /** How many times SQL has run. */
+  sqlRuns: number
   views: DataSet[]
 }
 
@@ -106,6 +113,18 @@ export interface Help {
   details: string
 }
 
+/** What unfolds under an object in the Environment tab. */
+export interface Details {
+  /** Facts about a connection, or columns of a dataset. */
+  rows: { name: string; type: string; text: string }[]
+  /** The tables in a database. */
+  tables: string[]
+  params: Help['params']
+  text: string
+  /** How many rows or tables were left out. */
+  more: number
+}
+
 export type RStatus =
   | { state: 'starting' | 'ready' | 'busy' }
   | { state: 'stopped'; reason: string }
@@ -118,7 +137,7 @@ export interface Project {
 export type Command =
   | 'new-file' | 'save' | 'close-tab'
   | 'run' | 'run-file' | 'format' | 'insert-assign' | 'insert-pipe'
-  | 'interrupt' | 'restart' | 'focus-editor' | 'focus-console'
+  | 'interrupt' | 'restart' | 'focus-editor' | 'focus-console' | 'environment'
 
 /** What you can pick after right-clicking something in the file list. */
 export type FileAction = 'rename' | 'save-as' | 'delete'
@@ -161,6 +180,9 @@ export interface Api {
   resize(cols: number, rows: number): void
   interrupt(): void
   viewObject(name: string): Promise<void>
+  /** Run SQL on this connection from now on. */
+  useConnection(name: string): Promise<void>
+  details(name: string): Promise<Details>
   page(request: PageRequest): Promise<Page>
   closeView(id: string): void
   complete(query: CompletionQuery): Promise<Completions | null>

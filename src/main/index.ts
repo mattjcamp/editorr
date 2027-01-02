@@ -261,6 +261,8 @@ handle('r:restart', async (ws) => {
   await ws.r?.start()
 })
 handle('r:view', (ws, name: string) => ws.r?.view(name))
+handle('r:use-connection', (ws, name: string) => ws.r?.useConnection(name))
+handle('r:details', (ws, name: string) => ws.r?.details(name))
 handle('r:page', (ws, request: PageRequest) => ws.r?.page(request))
 handle('r:complete', (ws, query: CompletionQuery) => ws.r?.complete(query) ?? null)
 handle('r:help', (ws, query: HelpQuery) => ws.r?.help(query) ?? null)

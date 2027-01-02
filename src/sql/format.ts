@@ -27,7 +27,7 @@ const STARTS_QUERY = /^(?:SELECT|WITH|INSERT|UPDATE|DELETE|VALUES)$/
 const STARTS_OTHER = /^(?:CREATE|DROP|ALTER|TRUNCATE|DECLARE|EXEC|EXECUTE|USE|PRINT|GRANT|REVOKE|COMMIT|ROLLBACK|BEGIN|IF|MERGE)$/
 
 /** Split a script into statements. SQL Server lets people leave out the ";". */
-function statements(toks: Token[]): Statement[] {
+export function statements(toks: Token[]): Statement[] {
   const out: Statement[] = []
   const word = (i: number): string => (toks[i]?.type === 'word' ? toks[i].text.toUpperCase() : (toks[i]?.text ?? ''))
   const isGo = (i: number): boolean =>

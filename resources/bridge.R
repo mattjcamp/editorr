@@ -1,7 +1,8 @@
 # Loaded by editorr when it starts R. It runs your own .Rprofile as usual, then
-# lets the app ask this R session four things: what is in the environment, what
-# is in a dataset, how to complete a name, and what the help says about it. It
-# uses base R only.
+# lets the app ask this R session what is in the environment, what is in a
+# dataset, how to complete a name, and what the help says about it. It also runs
+# the SQL you send from a .sql file. It uses base R only, and DBI once you have
+# opened a database connection with it.
 #
 # The questions arrive through R's built-in help server, because that can answer
 # while R waits at the prompt. Every request must carry a token that only the app
@@ -67,6 +68,10 @@ local({
     if (is_table(x)) {
       return(c("table", paste(format(nrow(x), big.mark = ","), "\u00d7", ncol(x))))
     }
+    if (is_connection(x)) {
+      if (!is_open(x)) return(c("other", "closed connection"))
+      return(c("connection", connection_label(x)))
+    }
     if (is.function(x)) return(c("function", "function"))
     if (is.atomic(x) && length(x) == 1L && is.null(dim(x))) {
       text <- if (is.character(x)) paste0("\"", x, "\"") else format(x)
@@ -78,6 +83,179 @@ local({
     if (is.list(x) && !is.object(x)) return(c("value", paste0("list [", length(x), "]")))
     c("other", class(x)[1L])
   }
+
+  # --- Database connections -------------------------------------------------
+  # An open connection has loaded DBI already, so nothing here needs to.
+  is_connection <- function(x) inherits(x, "DBIConnection") && isNamespaceLoaded("DBI")
+  is_open <- function(x) {
+    isTRUE(tryCatch(DBI::dbIsValid(x), error = function(e) {
+      # Older packages can't tell, but they fail to describe a closed one.
+      tryCatch(is.list(DBI::dbGetInfo(x)), error = function(e) FALSE)
+    }))
+  }
+
+  # What the database says about itself, as far as its package passes it on.
+  connection_facts <- function(x) {
+    info <- tryCatch(suppressWarnings(DBI::dbGetInfo(x)), error = function(e) list())
+    fact <- function(...) {
+      for (name in c(...)) {
+        value <- info[[name]]
+        if (is.atomic(value) && length(value) == 1L && !is.na(value) && nzchar(value)) return(as.character(value))
+      }
+      ""
+    }
+    type <- class(x)[1L]
+    known <- c(
+      SQLiteConnection = "SQLite"
+      , PqConnection = "PostgreSQL"
+      , PostgreSQLConnection = "PostgreSQL"
+      , MariaDBConnection = "MariaDB"
+      , duckdb_connection = "DuckDB"
+      , BigQueryConnection = "BigQuery"
+    )
+    type <- if (type %in% names(known)) known[[type]]
+      else if (nzchar(fact("dbms.name"))) fact("dbms.name")
+      else sub("_?connection$", "", type, ignore.case = TRUE)
+    database <- fact("dbname")
+    if (type %in% c("SQLite", "DuckDB") && database %in% c("", ":memory:")) database <- "in memory"
+    c(
+      Type = type
+      , Database = database
+      , Server = fact("servername", "host")
+      , Port = fact("port")
+      , User = fact("username", "user")
+      , Version = fact("db.version", "serverVersion")
+    )
+  }
+
+  # The label is wanted after every command, so only ask the database once.
+  labels <- list()
+  connection_label <- function(x) {
+    for (known in labels) if (identical(known$connection, x)) return(known$label)
+    facts <- connection_facts(x)
+    label <- paste(c(facts[["Type"]], if (nzchar(facts[["Database"]])) basename(facts[["Database"]])), collapse = " \u00b7 ")
+    labels <<- c(utils::tail(labels, 20L), list(list(connection = x, label = label)))
+    label
+  }
+
+  # The simpler package keeps an active connection of its own, which grab(),
+  # query() and others use. It and the app should never disagree.
+  simpler_connection <- "simpler::active_conn()"
+  simpler_has <- function(name) isNamespaceLoaded("simpler") && name %in% getNamespaceExports("simpler")
+
+  current <- ""
+  seen_open <- character()
+  sql_runs <- 0L
+
+  open_connections <- function() {
+    found <- list()
+    for (name in ls(globalenv())) {
+      if (bindingIsActive(as.name(name), globalenv())) next
+      x <- get(name, envir = globalenv(), inherits = FALSE)
+      if (is_connection(x) && is_open(x)) found[[name]] <- x
+    }
+    found
+  }
+
+  # Which connection SQL goes to. It never moves to another one by itself when
+  # the current one closes, since the wrong database is worse than none.
+  update_current <- function() {
+    found <- open_connections()
+    active <- if (simpler_has("active_conn")) {
+      tryCatch(getExportedValue("simpler", "active_conn")(), error = function(e) NULL)
+    }
+    if (!is.null(active)) {
+      same <- names(found)[vapply(found, identical, NA, active)]
+      if (!length(same)) {
+        found[[simpler_connection]] <- active
+        same <- simpler_connection
+      }
+      if (!current %in% same) current <<- same[1L]
+    } else if (!current %in% names(found)) {
+      fresh <- length(found) == 1L && !names(found) %in% seen_open
+      current <<- if (fresh) names(found) else ""
+    }
+    seen_open <<- names(found)
+    found
+  }
+
+  use_connection <- function(name) {
+    x <- update_current()[[name]]
+    if (is.null(x)) stop(name, " is not an open connection any more")
+    current <<- name
+    if (simpler_has("set_active_conn")) getExportedValue("simpler", "set_active_conn")(x)
+  }
+
+  # The first rows of a result, as many columns as fit.
+  print_result <- function(data, tab) {
+    size <- nrow(data)
+    count <- function(n, word) paste0(format(n, big.mark = ","), " ", word, if (n != 1L) "s")
+    shown <- seq_len(min(size, 10L))
+    pad <- function(text, width, right) {
+      space <- strrep(" ", pmax(0L, width - nchar(text, "width")))
+      if (right) paste0(space, text) else paste0(text, space)
+    }
+    lines <- rep("", length(shown) + 1L)
+    fitted <- 0L
+    for (j in seq_along(data)) {
+      x <- data[[j]][shown]
+      cells <- cell_text(x, if (is.double(x) && !is.object(x)) decimals_for(x) else 0L)
+      cells[is.na(cells)] <- "NA"
+      cells <- gsub("[[:cntrl:]]+", " ", c(names(data)[j], cells))
+      long <- nchar(cells, "width") > 40L
+      cells[long] <- paste0(strtrim(cells[long], 39L), "\u2026")
+      cells <- pad(cells, max(nchar(cells, "width")), is.numeric(x))
+      wider <- paste0(lines, if (j > 1L) "  ", cells)
+      if (j > 1L && max(nchar(wider, "width")) >= getOption("width")) break
+      lines <- wider
+      fitted <- j
+    }
+    if (size) cat(lines, sep = "\n")
+    hidden <- c(
+      if (size > length(shown)) count(size - length(shown), "more row")
+      , if (size && fitted < length(data)) count(length(data) - fitted, "more column")
+    )
+    cat(
+      "# ", count(size, "row"), " \u00d7 ", count(length(data), "column")
+      , if (length(hidden)) paste0(". The ", tab, " tab also has ", paste(hidden, collapse = " and "))
+      , "\n"
+      , sep = ""
+    )
+  }
+
+  run_sql <- function(conn, ...) {
+    texts <- trimws(c(...))
+    if (!is_connection(conn)) stop("this is not a database connection", call. = FALSE)
+    if (!is_open(conn)) stop("this connection is closed, so open it again first", call. = FALSE)
+    sql_runs <<- sql_runs + 1L
+    last <- NULL
+    tabs <- 0L
+    for (i in seq_along(texts)) {
+      data <- tryCatch({
+        result <- DBI::dbSendQuery(conn, texts[i])
+        tryCatch({
+          if (NROW(DBI::dbColumnInfo(result))) DBI::dbFetch(result, n = -1)
+          else DBI::dbGetRowsAffected(result)
+        }, finally = DBI::dbClearResult(result))
+      }, error = function(e) {
+        stop(if (length(texts) > 1L) paste0("in statement ", i, ": "), conditionMessage(e), call. = FALSE)
+      })
+      if (is.data.frame(data)) {
+        tabs <- tabs + 1L
+        tab <- if (tabs == 1L) "SQL result" else paste("SQL result", tabs)
+        print_result(data, tab)
+        add_view(data, tab, background = TRUE)
+        last <- data
+      } else if (grepl("^(insert|update|delete|merge|replace|with)\\b", texts[i], ignore.case = TRUE) && !is.na(data) && data >= 0) {
+        cat("# ", format(data, big.mark = ","), " row", if (data != 1) "s", " changed\n", sep = "")
+      } else {
+        cat("# Done\n")
+      }
+    }
+    # Invisible, but R still keeps it as .Last.value.
+    invisible(last)
+  }
+  attach(list(editorr_sql = run_sql), name = "tools:editorr", warn.conflicts = FALSE)
 
   # --- Dataset views --------------------------------------------------------
   # How many decimals show every value to 7 significant digits, as R prints them.
@@ -125,13 +303,14 @@ local({
     out
   }
 
-  add_view <- function(x, title) {
+  add_view <- function(x, title, background = FALSE) {
     if (is.matrix(x)) x <- as.data.frame(x)
     counter <<- counter + 1L
     id <- as.character(counter)
     cols <- seq_along(x)
     assign(id, list(
       title = title
+      , background = background
       , data = x
       , rows = .row_names_info(x, 2L)
       , decimals = vapply(cols, function(j) {
@@ -162,6 +341,7 @@ local({
     json_object(
       id = json_string(id)
       , title = json_string(v$title)
+      , background = if (v$background) "true" else "false"
       , rows = json_count(v$rows)
       , columns = json_array(cols)
     )
@@ -245,16 +425,26 @@ local({
 
   # --- Environment and completion --------------------------------------------
   state_json <- function() {
+    connections <- update_current()
     objects <- vapply(ls(globalenv()), function(name) {
       d <- tryCatch(describe(name), error = function(e) c("other", ""))
       json_object(name = json_string(name), kind = json_string(d[1L]), detail = json_string(d[2L]))
     }, "")
+    if (simpler_connection %in% names(connections)) {
+      objects <- c(objects, json_object(
+        name = json_string(simpler_connection)
+        , kind = json_string("connection")
+        , detail = json_string(connection_label(connections[[simpler_connection]]))
+      ))
+    }
     ids <- pending
     pending <<- character()
     opened <- vapply(ids, view_json, "")
     json_object(
       version = json_string(paste0(R.version$major, ".", R.version$minor))
       , objects = json_array(objects)
+      , connection = if (nzchar(current)) json_string(current) else "null"
+      , sqlRuns = sql_runs
       , views = json_array(opened)
     )
   }
@@ -500,9 +690,9 @@ local({
     }, ""))
   }
 
-  columns_json <- function(x) {
+  columns_json <- function(x, most = 30L) {
     if (!is.data.frame(x)) return("[]")
-    some <- utils::head(seq_along(x), 30L)
+    some <- utils::head(seq_along(x), most)
     json_array(vapply(some, function(j) column_json(names(x)[j], .subset2(x, j)), ""))
   }
   column_json <- function(name, x) {
@@ -569,6 +759,44 @@ local({
     )
   }
 
+  # What unfolds under an object in the Environment tab.
+  details_json <- function(name) {
+    rows <- tables <- "[]"
+    params <- "null"
+    text <- ""
+    more <- 0L
+    x <- if (name == simpler_connection) update_current()[[name]]
+      else if (!bindingIsActive(as.name(name), globalenv())) get(name, envir = globalenv(), inherits = FALSE)
+    if (is_connection(x) && is_open(x)) {
+      facts <- connection_facts(x)
+      facts <- facts[nzchar(facts)]
+      rows <- json_array(vapply(names(facts), function(n) {
+        json_object(name = json_string(n), type = json_string(""), text = json_string(facts[[n]]))
+      }, ""))
+      found <- tryCatch(DBI::dbListTables(x), error = function(e) {
+        text <<- paste("Couldn't list the tables:", conditionMessage(e))
+        character()
+      })
+      more <- max(0L, length(found) - 500L)
+      tables <- json_array(json_string(utils::head(sort(found), 500L)))
+    } else if (is.data.frame(x)) {
+      more <- max(0L, length(x) - 200L)
+      rows <- columns_json(x, 200L)
+    } else if (is.function(x)) {
+      params <- params_json(x, character())
+    } else {
+      lines <- utils::capture.output(utils::str(x, max.level = 2L, list.len = 30L, give.attr = FALSE))
+      text <- paste(c(utils::head(lines, 40L), if (length(lines) > 40L) "\u2026"), collapse = "\n")
+    }
+    json_object(
+      rows = rows
+      , tables = tables
+      , params = params
+      , text = json_string(text)
+      , more = json_count(more)
+    )
+  }
+
   handler <- function(path, query, body, headers) {
     q <- if (is.null(body)) list() else as.list(body)
     if (!nzchar(token) || !identical(q$token, token)) {
@@ -583,6 +811,11 @@ local({
           add_view(get(q$name, envir = globalenv()), q$name)
           state_json()
         }
+        , use = {
+          use_connection(q$name)
+          state_json()
+        }
+        , details = details_json(q$name)
         , close = {
           if (exists(q$id, envir = views, inherits = FALSE)) rm(list = q$id, envir = views)
           "{}"
