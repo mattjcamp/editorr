@@ -14,6 +14,7 @@ import { CloseIcon, EnvironmentIcon, PictureIcon, TableIcon } from './icons'
 import { ImagePane } from './ImagePane'
 import { baseName, isWithin, movedPath } from './paths'
 import { Sidebar } from './Sidebar'
+import { Splitter, useLayout } from './Splitter'
 
 interface FileTab {
   kind: 'file'
@@ -56,6 +57,8 @@ interface OpenFile {
 const reason = (e: unknown): string => (e as Error).message.replace(/^Error invoking.*?Error: /, '')
 const textOf = (doc: Text, file: OpenFile): string => (file.crlf ? doc.toString().replace(/\n/g, '\r\n') : doc.toString())
 const inConsole = (): boolean => !!document.activeElement?.closest('.console-text')
+const CONSOLE_HEIGHT = 280
+const SIDEBAR = { width: 240, min: 180 }
 let untitled = 0
 
 export function App(): React.JSX.Element | null {
@@ -104,7 +107,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const [tick, setTick] = useState(0)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [consoleHeight, setConsoleHeight] = useState(() => Number(localStorage.getItem('console-height')) || 280)
+  const [consoleHeight, setConsoleHeight] = useLayout('console-height', CONSOLE_HEIGHT)
+  const [sidebarWidth, setSidebarWidth] = useLayout('sidebar-width', SIDEBAR.width)
   const files = useRef(new Map<string, OpenFile>())
   const queries = useRef(new Map<string, TableQuery>())
   const terminal = useRef<Terminal>(null)
@@ -473,25 +477,10 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   }, [command])
 
   // --- Layout ---------------------------------------------------------------------
-  const startResize = (e: React.PointerEvent): void => {
-    e.preventDefault()
-    const handle = e.currentTarget
-    handle.setPointerCapture(e.pointerId)
-    let height = consoleHeight
-    const move = (m: PointerEvent): void => {
-      height = Math.round(Math.min(window.innerHeight - 200, Math.max(100, window.innerHeight - m.clientY)))
-      setConsoleHeight(height)
-    }
-    handle.addEventListener('pointermove', move as EventListener)
-    handle.addEventListener(
-      'lostpointercapture',
-      () => {
-        handle.removeEventListener('pointermove', move as EventListener)
-        localStorage.setItem('console-height', String(height))
-      },
-      { once: true }
-    )
-  }
+  const resizeConsole = (top: number): void =>
+    setConsoleHeight(Math.round(Math.min(window.innerHeight - 200, Math.max(100, window.innerHeight - top))))
+  const resizeSidebar = (right: number): void =>
+    setSidebarWidth(Math.round(Math.max(SIDEBAR.min, Math.min(right, window.innerWidth / 2))))
 
   const changed = (id: string): void => {
     const file = files.current.get(id)
@@ -504,7 +493,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const connections = objects.filter((o) => o.kind === 'connection')
 
   return (
-    <div className="app">
+    <div className="app" style={{ gridTemplateColumns: `min(${sidebarWidth}px, 50vw) minmax(0, 1fr)` }}>
       <Sidebar
         project={project}
         tick={tick}
@@ -519,6 +508,13 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         onShowEnvironment={showEnvironment}
       />
       <main className="main">
+        <Splitter
+          orientation="vertical"
+          label="Width of the lists on the left"
+          percent={(sidebarWidth / window.innerWidth) * 100}
+          onMove={resizeSidebar}
+          onReset={() => setSidebarWidth(SIDEBAR.width)}
+        />
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
             <div key={t.id} className="tab" data-active={t.id === activeId || undefined}>
@@ -604,7 +600,13 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
           )}
           {message && <div className="toast" role="alert">{message}</div>}
         </div>
-        <div className="splitter" role="separator" aria-orientation="horizontal" onPointerDown={startResize} />
+        <Splitter
+          orientation="horizontal"
+          label="Height of the console"
+          percent={(1 - consoleHeight / window.innerHeight) * 100}
+          onMove={resizeConsole}
+          onReset={() => setConsoleHeight(CONSOLE_HEIGHT)}
+        />
         <ConsolePane
           status={status}
           version={version}

@@ -3,6 +3,7 @@ import type { FileEntry, Project, RObject } from '../../shared/types'
 import { ConnectionMark } from './ConnectionMark'
 import { ChevronIcon, EnvironmentIcon, TableIcon } from './icons'
 import { movedPath } from './paths'
+import { Splitter, useLayout } from './Splitter'
 
 interface TreeProps {
   dir: string
@@ -124,6 +125,40 @@ interface Props {
 
 const ORDER = { connection: 0, table: 1, value: 2, other: 3, function: 4 }
 
+/** How much of the height the files get, and the least that either list can have. */
+const FILES_SHARE = 0.6
+const MIN_HEIGHT = 90
+
+interface ListProps {
+  className: string
+  title: string
+  /** Its part of the height, or null when it is folded. */
+  share: number | null
+  onToggle(): void
+  /** Shown at the end of the heading. */
+  action?: React.ReactNode
+  children: React.ReactNode
+}
+
+/** A list with a heading that stays in view, and folds the list when you click it. */
+function List({ className, title, share, onToggle, action, children }: ListProps): React.JSX.Element {
+  const folded = share === null
+  return (
+    <section className={`list ${className}`} aria-label={title} style={folded ? undefined : { flex: `${share} 1 0`, minHeight: MIN_HEIGHT }}>
+      <div className="heading">
+        <h2>
+          <button aria-expanded={!folded} onClick={onToggle}>
+            <span className="twist"><ChevronIcon /></span>
+            <span className="name">{title}</span>
+          </button>
+        </h2>
+        {action}
+      </div>
+      <div className="list-body" hidden={folded}>{children}</div>
+    </section>
+  )
+}
+
 export function Sidebar(props: Props): React.JSX.Element {
   const { project, tick, current, objects, connection, renaming, onOpen, onRename, onRenameEnd } = props
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
@@ -143,54 +178,85 @@ export function Sidebar(props: Props): React.JSX.Element {
     onRenameEnd()
     return true
   }
+  const [filesOpen, setFilesOpen] = useLayout('files-open', true)
+  const [objectsOpen, setObjectsOpen] = useLayout('environment-open', true)
+  const [filesShare, setFilesShare] = useLayout('files-share', FILES_SHARE)
+  const lists = useRef<HTMLDivElement>(null)
+  const both = filesOpen && objectsOpen
+  const resize = (to: number): void => {
+    if (!lists.current) return
+    const { top, height } = lists.current.getBoundingClientRect()
+    const least = Math.min(0.5, MIN_HEIGHT / height)
+    setFilesShare(Math.min(1 - least, Math.max(least, (to - top) / height)))
+  }
+
   const sorted = [...objects].sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
   return (
     <aside className="sidebar">
       <div className="titlebar" />
-      <nav className="files" aria-label="Files">
-        <h2>{project.name}</h2>
-        <Tree
-          dir={project.root}
-          depth={0}
-          tick={tick}
-          current={current}
-          open={open}
-          renaming={renaming}
-          onToggle={toggle}
-          onOpen={onOpen}
-          onRename={rename}
-        />
-      </nav>
-      <section className="environment" aria-label="Environment">
-        <div className="heading">
-          <h2>Environment</h2>
-          <button className="icon" aria-label="Show the environment in a tab" title="Show in a tab, with details (⌃3)" onClick={props.onShowEnvironment}>
-            <EnvironmentIcon />
-          </button>
-        </div>
-        {sorted.length === 0 && <p className="hint">Datasets and values you create in R appear here.</p>}
-        <ul>
-          {sorted.map((o) => (
-            <li key={o.name}>
-              {o.kind === 'table' ? (
-                <button className="row object" title={`View ${o.name}`} onClick={() => void window.api.viewObject(o.name)}>
-                  <span className="twist table"><TableIcon /></span>
-                  <span className="name">{o.name}</span>
-                  <span className="detail">{o.detail}</span>
-                </button>
-              ) : (
-                <div className="row object" title={`${o.name}: ${o.detail}`}>
-                  <span className="twist">
-                    {o.kind === 'connection' && <ConnectionMark name={o.name} current={o.name === connection} onUse={props.onUseConnection} />}
-                  </span>
-                  <span className="name">{o.name}</span>
-                  <span className="detail">{o.detail}</span>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <div className="lists" ref={lists}>
+        <List
+          className="files"
+          title={project.name}
+          share={filesOpen ? (both ? filesShare : 1) : null}
+          onToggle={() => setFilesOpen(!filesOpen)}
+        >
+          <Tree
+            dir={project.root}
+            depth={0}
+            tick={tick}
+            current={current}
+            open={open}
+            renaming={renaming}
+            onToggle={toggle}
+            onOpen={onOpen}
+            onRename={rename}
+          />
+        </List>
+        {both && (
+          <Splitter
+            orientation="horizontal"
+            label="Space for the files and the environment"
+            percent={filesShare * 100}
+            onMove={resize}
+            onReset={() => setFilesShare(FILES_SHARE)}
+          />
+        )}
+        <List
+          className="environment"
+          title="Environment"
+          share={objectsOpen ? (both ? 1 - filesShare : 1) : null}
+          onToggle={() => setObjectsOpen(!objectsOpen)}
+          action={
+            <button className="icon" aria-label="Show the environment in a tab" title="Show in a tab, with details (⌃3)" onClick={props.onShowEnvironment}>
+              <EnvironmentIcon />
+            </button>
+          }
+        >
+          {sorted.length === 0 && <p className="hint">Datasets and values you create in R appear here.</p>}
+          <ul>
+            {sorted.map((o) => (
+              <li key={o.name}>
+                {o.kind === 'table' ? (
+                  <button className="row object" title={`View ${o.name}`} onClick={() => void window.api.viewObject(o.name)}>
+                    <span className="twist table"><TableIcon /></span>
+                    <span className="name">{o.name}</span>
+                    <span className="detail">{o.detail}</span>
+                  </button>
+                ) : (
+                  <div className="row object" title={`${o.name}: ${o.detail}`}>
+                    <span className="twist">
+                      {o.kind === 'connection' && <ConnectionMark name={o.name} current={o.name === connection} onUse={props.onUseConnection} />}
+                    </span>
+                    <span className="name">{o.name}</span>
+                    <span className="detail">{o.detail}</span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </List>
+      </div>
     </aside>
   )
 }
