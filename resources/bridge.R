@@ -857,6 +857,19 @@ local({
   }
   setHook(packageEvent("utils", "attach"), replace_view)
 
+  # --- Installing packages --------------------------------------------------
+  # Without a server set, install.packages() stops to ask for one. CRAN's own
+  # address picks one nearby. This runs after your .Rprofile, so a server you set
+  # there stays, and so do other repositories.
+  choose_server <- function(...) {
+    repos <- getOption("repos")
+    unset <- repos %in% "@CRAN@"
+    if (!length(repos)) repos <- c(CRAN = "https://cloud.r-project.org")
+    else repos[unset] <- "https://cloud.r-project.org"
+    options(repos = repos)
+  }
+  setHook(packageEvent("utils", "attach"), choose_server)
+
   port <- tryCatch({
     env <- get(".httpd.handlers.env", envir = asNamespace("tools"))
     assign("editorr", handler, envir = env)
