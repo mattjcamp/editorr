@@ -43,18 +43,27 @@ export interface RState {
   views: DataSet[]
 }
 
-export interface PageRequest {
+/** Which rows of a dataset a tab shows, and in what order. */
+export interface TableQuery {
   id: string
-  /** 1-based and inclusive, like R. */
-  from: number
-  to: number
-  colFrom: number
-  colTo: number
   /** 1-based column to sort by, or 0. */
   sort: number
   desc: boolean
   /** Filter text by 1-based column. */
   filters: Record<number, string>
+}
+
+export interface PageRequest extends TableQuery {
+  /** 1-based and inclusive, like R. */
+  from: number
+  to: number
+  colFrom: number
+  colTo: number
+}
+
+export interface ExportRequest extends TableQuery {
+  title: string
+  format: 'csv' | 'xlsx'
 }
 
 export interface Page {
@@ -133,7 +142,7 @@ export interface Project {
 }
 
 export type Command =
-  | 'new-file' | 'save' | 'close-tab'
+  | 'new-file' | 'save' | 'close-tab' | 'export-csv' | 'export-xlsx'
   | 'run' | 'run-file' | 'format' | 'insert-assign' | 'insert-pipe'
   | 'interrupt' | 'restart' | 'focus-editor' | 'focus-console' | 'environment'
 
@@ -182,6 +191,10 @@ export interface Api {
   useConnection(name: string): Promise<void>
   details(name: string): Promise<Details>
   page(request: PageRequest): Promise<Page>
+  /** Asks for a name. Returns null if there isn't one, or what it wrote. */
+  exportTable(request: ExportRequest): Promise<{ path: string; rows: number } | null>
+  /** Whether the tab in front is a dataset, so the File menu can offer to export it. */
+  setTableShown(shown: boolean): void
   closeView(id: string): void
   complete(query: CompletionQuery): Promise<Completions | null>
   help(query: HelpQuery): Promise<Help | null>

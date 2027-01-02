@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron'
-import type { CompletionQuery, FileAction, HelpQuery, PageRequest, Project, SavedAs, SaveResult } from '../shared/types'
+import type { CompletionQuery, ExportRequest, FileAction, HelpQuery, PageRequest, Project, SavedAs, SaveResult } from '../shared/types'
 import * as files from './files'
-import { buildMenu } from './menu'
+import { buildMenu, showExport } from './menu'
 import { RSession } from './rSession'
 
 /** One project, in one window, with its own R. */
@@ -13,10 +13,13 @@ interface Workspace {
   r?: RSession
   watcher?: FSWatcher
   unsaved: string[]
+  tableShown: boolean
   onSavedAll?: (ok: boolean) => void
 }
 
 const workspaces = new Map<number, Workspace>()
+/** The window used last, which is the one the menu is about. */
+let front: Workspace | undefined
 
 const bridge = app.isPackaged
   ? join(process.resourcesPath, 'bridge.R')
@@ -57,10 +60,16 @@ function createWindow(root: string | null): void {
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs') }
   })
   const id = window.webContents.id
-  const ws: Workspace = { window, root: null, unsaved: [] }
+  const ws: Workspace = { window, root: null, unsaved: [], tableShown: false }
   workspaces.set(id, ws)
   if (root) attach(ws, root)
 
+  const toFront = (): void => {
+    front = ws
+    showExport(ws.tableShown)
+  }
+  toFront()
+  window.on('focus', toFront)
   window.on('page-title-updated', (e) => e.preventDefault())
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
@@ -76,6 +85,7 @@ function createWindow(root: string | null): void {
     ws.r?.stop()
     ws.watcher?.close()
     workspaces.delete(id)
+    if (front === ws) showExport(false)
   })
 
   if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -264,6 +274,17 @@ handle('r:view', (ws, name: string) => ws.r?.view(name))
 handle('r:use-connection', (ws, name: string) => ws.r?.useConnection(name))
 handle('r:details', (ws, name: string) => ws.r?.details(name))
 handle('r:page', (ws, request: PageRequest) => ws.r?.page(request))
+handle('r:export', async (ws, request: ExportRequest) => {
+  const { title, format } = request
+  // The title can be a whole line of code.
+  const name = title.replace(/[^\p{L}\p{N}._ -]+/gu, ' ').replace(/^[. ]+|[. ]+$/g, '') || 'data'
+  const picked = await dialog.showSaveDialog(ws.window, {
+    defaultPath: join(ws.root ?? '', `${name}.${format}`),
+    filters: [format === 'csv' ? { name: 'CSV', extensions: ['csv'] } : { name: 'Excel', extensions: ['xlsx'] }]
+  })
+  if (picked.canceled || !picked.filePath || !ws.r) return null
+  return { path: picked.filePath, rows: await ws.r.export(request, picked.filePath) }
+})
 handle('r:complete', (ws, query: CompletionQuery) => ws.r?.complete(query) ?? null)
 handle('r:help', (ws, query: HelpQuery) => ws.r?.help(query) ?? null)
 
@@ -272,6 +293,12 @@ ipcMain.on('unsaved', (e, names: string[]) => {
   if (!ws) return
   ws.unsaved = names
   ws.window.setDocumentEdited(names.length > 0)
+})
+ipcMain.on('table-shown', (e, shown: boolean) => {
+  const ws = workspaces.get(e.sender.id)
+  if (!ws) return
+  ws.tableShown = shown
+  if (front === ws) showExport(shown)
 })
 ipcMain.on('saved-all', (e, ok: boolean) => workspaces.get(e.sender.id)?.onSavedAll?.(ok))
 ipcMain.on('r:run', (e, code: string) => workspace(e).r?.run(code))

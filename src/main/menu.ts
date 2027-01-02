@@ -1,6 +1,14 @@
 import { Menu, type BaseWindow, BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import type { Command } from '../shared/types'
 
+/** Offer to export, or not, in the menu that all windows share. */
+export function showExport(shown: boolean): void {
+  for (const id of ['export-csv', 'export-xlsx'] satisfies Command[]) {
+    const item = Menu.getApplicationMenu()?.getMenuItemById(id)
+    if (item) item.visible = shown
+  }
+}
+
 export function buildMenu(openProject: (from?: BrowserWindow) => void): Menu {
   const command = (label: string, name: Command, accelerator?: string): MenuItemConstructorOptions => ({
     id: name,
@@ -23,6 +31,9 @@ export function buildMenu(openProject: (from?: BrowserWindow) => void): Menu {
         },
         { type: 'separator' },
         command('Save', 'save', 'CmdOrCtrl+S'),
+        // These two are only there while a dataset is in front.
+        { ...command('Export as CSV…', 'export-csv'), visible: false },
+        { ...command('Export as Excel…', 'export-xlsx'), visible: false },
         command('Close Tab', 'close-tab', 'CmdOrCtrl+W'),
         { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' }
       ]

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, type IPty } from 'node-pty'
-import type { CompletionQuery, Completions, Details, Help, HelpQuery, Page, PageRequest, RState, RStatus } from '../shared/types'
+import type { CompletionQuery, Completions, Details, ExportRequest, Help, HelpQuery, Page, PageRequest, RState, RStatus, TableQuery } from '../shared/types'
 import { findR, userEnv } from './findR'
 
 const CLEAR_LINE = '\x05\x15' // to the end of the line, then delete back to its start
@@ -24,6 +24,13 @@ interface Listeners {
   status(status: RStatus): void
   state(state: RState): void
 }
+
+const asked = ({ id, sort, desc, filters }: TableQuery): Record<string, string> => ({
+  id,
+  sort: String(sort),
+  desc: desc ? '1' : '0',
+  ...Object.fromEntries(Object.entries(filters).flatMap(([col, text]) => (text.trim() ? [[`f${col}`, text]] : [])))
+})
 
 /** One R process in a real terminal, and a side channel for asking it things. */
 export class RSession {
@@ -232,17 +239,19 @@ export class RSession {
 
   async page(q: PageRequest): Promise<Page> {
     if (!(await this.whenIdle())) throw new Error('R is not running')
-    const filters = Object.entries(q.filters).filter(([, text]) => text.trim())
     return this.ask<Page>('page', {
-      id: q.id,
+      ...asked(q),
       from: String(q.from),
       to: String(q.to),
       cfrom: String(q.colFrom),
-      cto: String(q.colTo),
-      sort: String(q.sort),
-      desc: q.desc ? '1' : '0',
-      ...Object.fromEntries(filters.map(([col, text]) => [`f${col}`, text]))
+      cto: String(q.colTo)
     })
+  }
+
+  /** Returns how many rows it wrote. */
+  async export(q: ExportRequest, path: string): Promise<number> {
+    if (!(await this.whenIdle())) throw new Error('R is not running')
+    return (await this.ask<{ rows: number }>('export', { ...asked(q), title: q.title, format: q.format, path })).rows
   }
 
   async closeView(id: string): Promise<void> {

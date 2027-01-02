@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { DataSet, Page } from '../../shared/types'
+import type { DataSet, Page, TableQuery } from '../../shared/types'
 import { CloseIcon, FilterIcon } from './icons'
 
 const ROW = 28
@@ -13,9 +13,11 @@ const plural = (n: number, word: string): string => `${n.toLocaleString()} ${wor
 interface Props {
   data: DataSet
   active: boolean
+  /** Called with the rows on show, and again when sorting or filtering changes them. */
+  onQuery: (query: TableQuery) => void
 }
 
-export function DataPane({ data, active }: Props): React.JSX.Element {
+export function DataPane({ data, active, onQuery }: Props): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ top: 0, left: 0, width: 0, height: 0 })
   const [sort, setSort] = useState({ col: 0, desc: false })
@@ -64,6 +66,10 @@ export function DataPane({ data, active }: Props): React.JSX.Element {
     pages.current.clear()
     scroller.current?.scrollTo({ top: 0 })
   }, [])
+
+  useEffect(() => {
+    onQuery({ id: data.id, sort: sort.col, desc: sort.desc, filters: typed })
+  })
 
   // Typing in a filter waits a moment, so R isn't asked on every key.
   useEffect(() => {

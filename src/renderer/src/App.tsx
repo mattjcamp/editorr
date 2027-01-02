@@ -3,7 +3,7 @@ import type { EditorView } from '@codemirror/view'
 import type { Terminal } from '@xterm/xterm'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { imageType } from '../../shared/images'
-import type { Command, DataSet, FileAction, FileContents, Project, RObject, RStatus } from '../../shared/types'
+import type { Command, DataSet, FileAction, FileContents, Project, RObject, RStatus, TableQuery } from '../../shared/types'
 import { ConsolePane } from './ConsolePane'
 import { DataPane } from './DataPane'
 import { sqlCall } from '../../sql/statements'
@@ -106,6 +106,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
   const [message, setMessage] = useState<string | null>(null)
   const [consoleHeight, setConsoleHeight] = useState(() => Number(localStorage.getItem('console-height')) || 280)
   const files = useRef(new Map<string, OpenFile>())
+  const queries = useRef(new Map<string, TableQuery>())
   const terminal = useRef<Terminal>(null)
   const ref = useRef({ tabs, activeId, connection, objects })
   ref.current = { tabs, activeId, connection, objects }
@@ -188,7 +189,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
       setActiveId(next?.id ?? null)
     }
     setTabs((now) => now.filter((t) => !gone(t)))
-    for (const t of all) if (gone(t)) files.current.delete(t.id)
+    for (const t of all) if (gone(t)) [files, queries].forEach((known) => known.current.delete(t.id))
   }, [])
 
   const closeTab = useCallback(
@@ -397,6 +398,20 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
     }
   }, [])
 
+  const exportTable = useCallback(async (tab: DataTab, format: 'csv' | 'xlsx'): Promise<void> => {
+    const query = queries.current.get(tab.id)
+    if (!query) return
+    try {
+      const done = await window.api.exportTable({ ...query, title: tab.data.title, format })
+      if (done) setMessage(`Exported ${done.rows.toLocaleString()} row${done.rows === 1 ? '' : 's'} to ${baseName(done.path)}`)
+    } catch (e) {
+      setMessage(`Couldn't export ${tab.name}: ${reason(e)}`)
+    }
+  }, [])
+
+  const tableShown = active?.kind === 'data'
+  useEffect(() => window.api.setTableShown(tableShown), [tableShown])
+
   const command = useCallback(
     (name: Command) => {
       const { tabs: all, activeId: id } = ref.current
@@ -408,6 +423,8 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         case 'new-file': return newFile()
         case 'save': return void (tab?.kind === 'file' && save(tab.id))
         case 'close-tab': return void (tab && closeTab(tab.id))
+        case 'export-csv': return void (tab?.kind === 'data' && exportTable(tab, 'csv'))
+        case 'export-xlsx': return void (tab?.kind === 'data' && exportTable(tab, 'xlsx'))
         case 'run': {
           if (view && sqlCode) return runSql(view, false)
           const code = view && takeCodeToRun(view, rCode)
@@ -435,7 +452,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         case 'environment': return showEnvironment()
       }
     },
-    [newFile, save, closeTab, runSql, showEnvironment]
+    [newFile, save, closeTab, exportTable, runSql, showEnvironment]
   )
   useEffect(() => window.api.onCommand(command), [command])
 
@@ -576,7 +593,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
                 onUse={connect}
               />
             ) : (
-              <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} />
+              <DataPane key={`${t.id}:${t.data.id}`} data={t.data} active={t.id === activeId} onQuery={(q) => queries.current.set(t.id, q)} />
             )
           )}
           {!tabs.length && (

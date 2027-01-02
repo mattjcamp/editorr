@@ -55,6 +55,12 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
+While a dataset is in front, **File** has **Export as CSV…** and **Export as Excel…**. They write the rows the table shows, filtered and sorted as you see it, with every column in full.
+
+- CSV goes through `readr::write_csv()`, as in `simpler`, and Excel through `writexl::write_xlsx()`. Each needs its package installed in R.
+- Times are written in UTC, which is what both packages do. A missing value is `NA` in a CSV file and an empty cell in Excel.
+- A column that holds lists or tables can't be exported, and the app says which one it is.
+
 Suggestions appear as you type R, and Tab or Enter inserts one.
 
 - They match anywhere in a name, so `data` finds `data_schools` and `this_is_a_dataset`.
@@ -126,6 +132,6 @@ A Markdown file looks finished while you write it. The line with the cursor show
 | `src/sql` | The same for SQL |
 | `src/main` | The app itself: windows, files, and the R process |
 | `src/renderer` | What you see |
-| `resources/bridge.R` | Loaded into R so the app can read the environment, datasets and help, and run SQL |
+| `resources/bridge.R` | Loaded into R so the app can read the environment, datasets and help, run SQL and export tables |
 
-`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R, which needs the DBI and RSQLite packages.
+`npm start` runs the app without installing it, `npm run dev` reloads as you edit, `npm test` runs the quick tests, and `npm run test:app` drives the real app with a real R, which needs the DBI, RSQLite, readr and writexl packages.
