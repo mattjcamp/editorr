@@ -101,7 +101,7 @@ Formatting only moves white space and comments, and puts SQL keywords in capital
 SQL runs through R, on a connection you opened there with DBI or a package built on it, such as `con <- simpler::get_default_connection()`.
 
 - ⌘↩ runs the statement under the cursor and moves to the next one, and ⇧⌘↩ runs the whole file. If a statement fails, the ones after it don't run.
-- The console shows the first 10 rows. The whole result is in the **SQL result** tab, and in R as `.Last.value` until you run something else.
+- Each run opens its result in a new tab, in the same table as `View()`. The console only says how many rows there are. The result is also in R as `.Last.value` until you run something else.
 - Open connections are in the **Environment** list. The filled circle marks the one SQL runs on. Click another circle to change it, or use the menu next to **Run**.
 - A connection that is the only one is used straight away. When it closes, SQL doesn't move to another one until you choose it.
 - With `simpler` loaded, its active connection and the one here are always the same.

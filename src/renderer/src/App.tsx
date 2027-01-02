@@ -362,8 +362,7 @@ function Workspace({ project }: { project: Project }): React.JSX.Element {
         }
         return next
       })
-      const shown = s.views.findLastIndex((data) => !data.background)
-      if (shown >= 0) setActiveId(fresh[shown].id)
+      setActiveId(fresh[fresh.length - 1].id)
     })
     return () => {
       offStatus()

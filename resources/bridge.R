@@ -146,6 +146,7 @@ local({
   current <- ""
   seen_open <- character()
   sql_runs <- 0L
+  sql_results <- 0L
 
   open_connections <- function() {
     found <- list()
@@ -186,50 +187,12 @@ local({
     if (simpler_has("set_active_conn")) getExportedValue("simpler", "set_active_conn")(x)
   }
 
-  # The first rows of a result, as many columns as fit.
-  print_result <- function(data, tab) {
-    size <- nrow(data)
-    count <- function(n, word) paste0(format(n, big.mark = ","), " ", word, if (n != 1L) "s")
-    shown <- seq_len(min(size, 10L))
-    pad <- function(text, width, right) {
-      space <- strrep(" ", pmax(0L, width - nchar(text, "width")))
-      if (right) paste0(space, text) else paste0(text, space)
-    }
-    lines <- rep("", length(shown) + 1L)
-    fitted <- 0L
-    for (j in seq_along(data)) {
-      x <- data[[j]][shown]
-      cells <- cell_text(x, if (is.double(x) && !is.object(x)) decimals_for(x) else 0L)
-      cells[is.na(cells)] <- "NA"
-      cells <- gsub("[[:cntrl:]]+", " ", c(names(data)[j], cells))
-      long <- nchar(cells, "width") > 40L
-      cells[long] <- paste0(strtrim(cells[long], 39L), "\u2026")
-      cells <- pad(cells, max(nchar(cells, "width")), is.numeric(x))
-      wider <- paste0(lines, if (j > 1L) "  ", cells)
-      if (j > 1L && max(nchar(wider, "width")) >= getOption("width")) break
-      lines <- wider
-      fitted <- j
-    }
-    if (size) cat(lines, sep = "\n")
-    hidden <- c(
-      if (size > length(shown)) count(size - length(shown), "more row")
-      , if (size && fitted < length(data)) count(length(data) - fitted, "more column")
-    )
-    cat(
-      "# ", count(size, "row"), " \u00d7 ", count(length(data), "column")
-      , if (length(hidden)) paste0(". The ", tab, " tab also has ", paste(hidden, collapse = " and "))
-      , "\n"
-      , sep = ""
-    )
-  }
-
   run_sql <- function(conn, ...) {
     texts <- trimws(c(...))
     if (!is_connection(conn)) stop("this is not a database connection", call. = FALSE)
     if (!is_open(conn)) stop("this connection is closed, so open it again first", call. = FALSE)
     sql_runs <<- sql_runs + 1L
     last <- NULL
-    tabs <- 0L
     for (i in seq_along(texts)) {
       data <- tryCatch({
         result <- DBI::dbSendQuery(conn, texts[i])
@@ -241,10 +204,15 @@ local({
         stop(if (length(texts) > 1L) paste0("in statement ", i, ": "), conditionMessage(e), call. = FALSE)
       })
       if (is.data.frame(data)) {
-        tabs <- tabs + 1L
-        tab <- if (tabs == 1L) "SQL result" else paste("SQL result", tabs)
-        print_result(data, tab)
-        add_view(data, tab, background = TRUE)
+        # A new name each time, so that it gets a tab of its own.
+        sql_results <<- sql_results + 1L
+        tab <- paste("SQL result", sql_results)
+        add_view(data, tab)
+        cat(
+          "# ", format(nrow(data), big.mark = ","), " row", if (nrow(data) != 1L) "s"
+          , " \u00d7 ", length(data), " column", if (length(data) != 1L) "s", ", in the tab ", tab, "\n"
+          , sep = ""
+        )
         last <- data
       } else if (grepl("^(insert|update|delete|merge|replace|with)\\b", texts[i], ignore.case = TRUE) && !is.na(data) && data >= 0) {
         cat("# ", format(data, big.mark = ","), " row", if (data != 1) "s", " changed\n", sep = "")
@@ -303,14 +271,13 @@ local({
     out
   }
 
-  add_view <- function(x, title, background = FALSE) {
+  add_view <- function(x, title) {
     if (is.matrix(x)) x <- as.data.frame(x)
     counter <<- counter + 1L
     id <- as.character(counter)
     cols <- seq_along(x)
     assign(id, list(
       title = title
-      , background = background
       , data = x
       , rows = .row_names_info(x, 2L)
       , decimals = vapply(cols, function(j) {
@@ -341,7 +308,6 @@ local({
     json_object(
       id = json_string(id)
       , title = json_string(v$title)
-      , background = if (v$background) "true" else "false"
       , rows = json_count(v$rows)
       , columns = json_array(cols)
     )
