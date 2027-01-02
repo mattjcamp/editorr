@@ -29,8 +29,6 @@ export interface Column {
 export interface DataSet {
   id: string
   title: string
-  /** Gets a tab, but you stay where you are. */
-  background: boolean
   rows: number
   columns: Column[]
 }
