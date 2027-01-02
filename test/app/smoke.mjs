@@ -75,6 +75,15 @@ try {
     await page.keyboard.type('cat(l10n_info()$`UTF-8`, "utf8")\n')
     await until('R can handle accents and symbols', async () => /TRUE utf8/.test(await terminal()))
   }
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('cat(getOption("repos"), sep = " and ")\n')
+  await until('packages can be installed without choosing a server', async () =>
+    /https:\/\/cloud\.r-project\.org and https:\/\/example\.com/.test(await terminal()))
+  await page.keyboard.type('if (askYesNo("Sure?")) cat("said", "yes")\n')
+  await until('R can ask a question', async () => /Sure\? \(Yes/.test(await terminal()))
+  await page.keyboard.type('yes\n')
+  await until('and gets the answer', async () => /said yes/.test(await terminal()))
+
   await page.locator('.files .row', { hasText: 'analysis.R' }).click()
   await page.locator('.cm-content').waitFor()
 

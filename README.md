@@ -55,6 +55,8 @@ Drop a folder on the Dock icon to open it as a project. Right-click the icon for
 
 `View()` opens a dataset in a tab, also at the end of a pipeline or from inside a package. Click a column to sort it. Filters take text, `NA`, and for numbers and dates `> 10` or `1..5`.
 
+`install.packages()` gets packages from CRAN's main address, without asking for a server first. To use another one, set `options(repos = ...)` in your `.Rprofile`.
+
 While a dataset is in front, **File** has **Export as CSV…** and **Export as Excel…**. They write the rows the table shows, filtered and sorted as you see it, with every column in full.
 
 - CSV goes through `readr::write_csv()`, as in `simpler`, and Excel through `writexl::write_xlsx()`. Each needs its package installed in R.
