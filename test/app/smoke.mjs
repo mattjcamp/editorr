@@ -1,5 +1,6 @@
 // Drives the real app with a real R: open a project, run code, format it, look
-// at a dataset. Needs R with the DBI and RSQLite packages. Run it with `npm run test:app`.
+// at a dataset. Needs R with the DBI, RSQLite, readr
+// and writexl packages. Run it with `npm run test:app`.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -57,6 +58,15 @@ try {
     for (let i = 1; i < n; i++) await page.keyboard.press('ArrowDown')
   }
   const activeTab = () => page.locator('.tab[data-active]').innerText()
+  // Playwright can't use the system's own dialogs, so stand in for this one.
+  const saveTo = (path) => app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.suggested = options.defaultPath
+      return { canceled: !filePath, filePath: filePath ?? '' }
+    }
+  }, path)
+  const exports = () => app.evaluate(({ Menu }) =>
+    ['export-csv', 'export-xlsx'].map((id) => Menu.getApplicationMenu().getMenuItemById(id).visible).join())
   const object = (name) => page.locator('.environment .object', { hasText: name })
 
   await until('R starts', () => page.locator('.status.ready').isVisible())
@@ -68,6 +78,7 @@ try {
   await page.locator('.files .row', { hasText: 'analysis.R' }).click()
   await page.locator('.cm-content').waitFor()
 
+  assert.equal(await exports(), 'false,false')
   await goToLine(1)
   await command('run')
   await until('running from a comment runs the next statement', () => object('sales').isVisible())
@@ -116,6 +127,21 @@ try {
   await page.getByLabel('Filter region').fill('nor')
   await until('filters combine', () => page.getByText('200 of 1,200 rows').isVisible())
   await shot('data')
+  await until('a dataset in front can be exported', async () => (await exports()) === 'true,true')
+  const csv = join(dir, 'north é.csv')
+  await saveTo(null)
+  await command('export-csv')
+  await saveTo(csv)
+  await command('export-csv')
+  await until('exporting to CSV says what it wrote', () => page.locator('.toast', { hasText: 'Exported 200 rows to north é.csv' }).isVisible())
+  assert.equal(await app.evaluate(() => globalThis.suggested), join(project, 'sales.csv'))
+  const lines = readFileSync(csv, 'utf8').trim().split('\n')
+  assert.deepEqual([lines.length, lines[0], lines[200]], [201, 'year,region,amount', '2024,North,10'])
+  assert.ok(Number(lines[1].split(',')[2]) > Number(lines[2].split(',')[2]))
+  await saveTo(join(dir, 'north.xlsx'))
+  await command('export-xlsx')
+  await until('and to Excel', () => page.locator('.toast', { hasText: 'Exported 200 rows to north.xlsx' }).isVisible())
+  assert.equal(readFileSync(join(dir, 'north.xlsx')).subarray(0, 2).toString(), 'PK')
   await page.locator('.grid').evaluate((el) => el.scrollTo(0, el.scrollHeight))
   await until('scrolling reaches the last row', async () => (await page.locator('.row-number').last().innerText()) === '1')
 
@@ -125,8 +151,16 @@ try {
   await page.locator('.pane:not([hidden]) .grid').evaluate((el) => el.scrollTo(0, el.scrollHeight))
   await until('and scroll to the end', async () =>
     (await page.locator('.pane:not([hidden]) .cell').last().innerText()) === '2000000')
+  await command('export-xlsx')
+  await until('too many rows for Excel are refused', () => page.locator('.toast', { hasText: 'at most 1,048,575 rows' }).isVisible())
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('nested <- data.frame(id = 1:2); nested$parts <- list(1:3, "a"); View(nested)\n')
+  await until('a list column opens', async () => (await activeTab()).includes('nested'))
+  await command('export-xlsx')
+  await until('and is not exported as empty cells', () => page.locator('.toast', { hasText: "can't hold what is in parts" }).isVisible())
 
   await page.locator('.tab', { hasText: 'analysis.R' }).locator('[role=tab]').click()
+  await until('a script in front can not be exported', async () => (await exports()) === 'false,false')
   await page.locator('.cm-content').focus()
   await page.keyboard.press('Control+End')
   if (process.platform === 'darwin') await page.keyboard.press('Meta+ArrowDown')
@@ -196,6 +230,9 @@ try {
   await until('quitting R offers a restart', () => page.getByRole('button', { name: 'Start R', exact: true }).isVisible())
   await page.getByRole('button', { name: 'Start R', exact: true }).click()
   await until('R starts again', () => page.locator('.status.ready').isVisible())
+  await page.locator('.tab', { hasText: 'sales' }).locator('[role=tab]').click()
+  await command('export-csv')
+  await until('a table from before the restart is not exported', () => page.locator('.toast', { hasText: 'R was restarted' }).isVisible())
 
   await page.locator('.files .row', { hasText: 'orders.sql' }).click()
   const query = page.locator('.pane:not([hidden]) .cm-content')
@@ -346,9 +383,6 @@ try {
       return { response: r }
     }
   }, response)
-  const saveTo = (path) => app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ canceled: !filePath, filePath: filePath ?? '' })
-  }, path)
   const editor = page.locator('.pane:not([hidden]) .cm-content')
   const nameInput = page.locator('.name-input')
   const row = (name) => page.locator('.files .row').filter({ has: page.getByText(name, { exact: true }) })

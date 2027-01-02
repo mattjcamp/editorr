@@ -1,8 +1,9 @@
 # Loaded by editorr when it starts R. It runs your own .Rprofile as usual, then
 # lets the app ask this R session what is in the environment, what is in a
 # dataset, how to complete a name, and what the help says about it. It also runs
-# the SQL you send from a .sql file. It uses base R only, and DBI once you have
-# opened a database connection with it.
+# the SQL you send from a .sql file, and exports tables. It uses base R only, apart
+# from DBI once you have opened a database connection with it, and readr or writexl
+# when you export.
 #
 # The questions arrive through R's built-in help server, because that can answer
 # while R waits at the prompt. Every request must carry a token that only the app
@@ -389,6 +390,40 @@ local({
     json_object(total = json_count(total), rows = json_array(rows), cells = json_array(cells))
   }
 
+  # Writes what the table shows, in full: every row left after filtering, in the
+  # order it is sorted. CSV uses readr, as the simpler package does.
+  export_json <- function(q) {
+    # After R restarts, another table can have the same id.
+    v <- get0(q$id, envir = views, inherits = FALSE)
+    if (is.null(v) || v$title != q$title) stop("R was restarted, so this table is out of date. Run View() again first")
+    excel <- q$format == "xlsx"
+    package <- if (excel) "writexl" else "readr"
+    if (!requireNamespace(package, quietly = TRUE)) {
+      stop("this needs the ", package, " package. Run install.packages(\"", package, "\") in the console first")
+    }
+    rows <- row_order(q$id, as.integer(q$sort), q$desc == "1", q[grepl("^f[0-9]+$", names(q))])
+    if (excel && length(rows) > 1048575) {
+      stop("an Excel sheet holds at most 1,048,575 rows, and this has ", format(length(rows), big.mark = ","), ". Filter it, or export it as CSV")
+    }
+    columns <- lapply(seq_along(v$data), function(j) .subset2(v$data, j))
+    # The packages would leave some of these empty without saying so.
+    nested <- vapply(columns, function(x) {
+      length(dim(x)) > 1L || (is.list(x) && !inherits(x, "POSIXlt")) || is.complex(x) || is.raw(x)
+    }, NA)
+    if (any(nested)) {
+      stop("a file can't hold what is in ", paste(names(v$data)[nested], collapse = ", "), ". Leave that out or turn it into text first")
+    }
+    data <- structure(
+      lapply(columns, function(x) x[rows])
+      , names = names(v$data)
+      , row.names = .set_row_names(length(rows))
+      , class = "data.frame"
+    )
+    if (excel) writexl::write_xlsx(data, q$path)
+    else readr::write_csv(data, q$path, progress = FALSE)
+    json_object(rows = json_count(length(rows)))
+  }
+
   # --- Environment and completion --------------------------------------------
   state_json <- function() {
     connections <- update_current()
@@ -773,6 +808,7 @@ local({
         basename(path)
         , state = state_json()
         , page = page_json(q)
+        , export = export_json(q)
         , open = {
           add_view(get(q$name, envir = globalenv()), q$name)
           state_json()
